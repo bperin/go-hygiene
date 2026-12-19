@@ -1,0 +1,73 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Cross-compile and publish GitHub Release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "stable"
+          cache: true
+
+      - name: Test before release
+        run: go test -race -count=1 ./...
+
+      - name: Build archives and checksums
+        env:
+          VERSION: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          COMMIT=$(git rev-parse --short HEAD)
+          DATE=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+          LDFLAGS="-s -w -X main.version=${VERSION} -X main.commit=${COMMIT} -X main.date=${DATE}"
+          mkdir -p dist
+
+          targets=(
+            "darwin arm64"
+            "darwin amd64"
+            "linux amd64"
+            "linux arm64"
+            "windows amd64"
+          )
+
+          for target in "${targets[@]}"; do
+            read -r goos goarch <<< "$target"
+            bin="go-hygiene"
+            if [ "$goos" = "windows" ]; then
+              bin="go-hygiene.exe"
+            fi
+            stage="dist/stage-${goos}-${goarch}"
+            mkdir -p "$stage"
+            GOOS="$goos" GOARCH="$goarch" CGO_ENABLED=0 \
+              go build -trimpath -ldflags="$LDFLAGS" -o "${stage}/${bin}" ./cmd/go-hygiene
+            cp README.md LICENSE "$stage/"
+
+            if [ "$goos" = "windows" ]; then
+              (cd "$stage" && zip -q "../go-hygiene_${VERSION}_${goos}_${goarch}.zip" "$bin" README.md LICENSE)
+            else
+              tar -C "$stage" -czf "dist/go-hygiene_${VERSION}_${goos}_${goarch}.tar.gz" "$bin" README.md LICENSE
+            fi
+            rm -rf "$stage"
+          done
+
+          (cd dist && sha256sum go-hygiene_* > checksums.txt)
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ github.ref_name }}
+        run: |
+          gh release create "$VERSION" dist/go-hygiene_* dist/checksums.txt \
+            --title "$VERSION" \
+            --generate-notes

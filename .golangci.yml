@@ -1,0 +1,38 @@
+version: "2"
+
+linters:
+  default: none
+  enable:
+    - dupl
+    - forbidigo
+    - gocognit
+    - gocritic
+    - gocyclo
+    - staticcheck
+    - unused
+  settings:
+    dupl:
+      threshold: 100
+    forbidigo:
+      forbid:
+        - pattern: ^os\.(Getenv|LookupEnv|Environ)$
+          msg: "Read environment variables only inside internal/config."
+    gocyclo:
+      min-complexity: 10
+    gocognit:
+      min-complexity: 15
+  exclusions:
+    rules:
+      - path: ^internal/config/
+        linters:
+          - forbidigo
+      - path: _test\.go$
+        linters:
+          - dupl
+          - forbidigo
+          - gocognit
+          - gocyclo
+
+formatters:
+  enable:
+    - gofmt

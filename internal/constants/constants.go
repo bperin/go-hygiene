@@ -1,0 +1,119 @@
+// Package constants owns shared compile-time rule IDs, default thresholds,
+// skipped paths, and TypeSafe Jev API defaults.
+package constants
+
+import "time"
+
+const (
+	DefaultConfigDir     = "internal/config"
+	DefaultConstantsDir  = "internal/constants"
+	DefaultMaxLOC        = 500
+	DefaultMinDupLines   = 8
+	DefaultMinSimilarity = 0.45
+	ExactCloneSimilarity = 0.85
+	ShingleSize          = 5
+	MinShingles          = 3
+	MaxDuplicatePairs    = 50
+
+	RuleRawSQL           = "raw_sql"
+	RuleEnvOutsideConfig = "env_outside_config"
+	RuleHiddenConst      = "hidden_const"
+	RuleWiringSetter     = "wiring_setter"
+	RuleInitFunc         = "init_func"
+	RuleCtxBackground    = "ctx_background"
+	RuleSwallowedError   = "swallowed_error"
+	RuleMockgen          = "mockgen"
+	RuleDDDLayerDir      = "ddd_layer_dir"
+	RuleOversizedFile    = "oversized_file"
+
+	KindProd = "prod"
+	KindTest = "test"
+	KindMock = "mock"
+
+	DupExactClone        = "exact_clone"
+	DupStructuralOverlap = "structural_overlap"
+
+	JevModel           = "jev-1.14.0"
+	JevEndpoint        = "https://api.typesafe.ai/v1/systemone"
+	JevMaxRequestBytes = 24000
+	JevBatchSize       = 10
+	JevMaxDupBatchSize = 12
+	JevTimeout         = 30 * time.Second
+	JevCacheDirName    = "jev-hygiene-cache"
+	JevRefactorMin     = 0.70
+	JevKeepMax         = 0.30
+	JevExcerptLimit    = 1200
+
+	EnvTypeSafeAPIKey = "TYPESAFE_API_KEY"
+)
+
+// SkipDirs lists directory names ignored during repository traversal.
+func SkipDirs() map[string]bool {
+	return map[string]bool{
+		".git":             true,
+		"node_modules":     true,
+		"vendor":           true,
+		".codebase-memory": true,
+		"tools":            true,
+	}
+}
+
+// SkipSuffixes lists generated Go file suffixes excluded from scanning.
+func SkipSuffixes() []string {
+	return []string{".sql.go", ".pb.go", ".gen.go"}
+}
+
+// DDDLayerDirs lists generic DDD layer directory names banned under internal/.
+func DDDLayerDirs() map[string]bool {
+	return map[string]bool{
+		"domain":      true,
+		"application": true,
+		"repository":  true,
+		"usecases":    true,
+	}
+}
+
+// DBCallMethods lists database/sql and pgx query/exec method names.
+func DBCallMethods() map[string]bool {
+	return map[string]bool{
+		"Query":           true,
+		"QueryRow":        true,
+		"Exec":            true,
+		"QueryContext":    true,
+		"QueryRowContext": true,
+		"ExecContext":     true,
+	}
+}
+
+// EnvCallNames lists os package functions restricted to the config directory.
+func EnvCallNames() map[string]bool {
+	return map[string]bool{
+		"Getenv":    true,
+		"LookupEnv": true,
+		"Environ":   true,
+	}
+}
+
+// SwallowedMethods lists methods whose returned error should not be discarded.
+func SwallowedMethods() map[string]bool {
+	return map[string]bool{
+		"Close":    true,
+		"Rollback": true,
+		"Exec":     true,
+		"Shutdown": true,
+		"Flush":    true,
+	}
+}
+
+// BlockingRules returns the rules that fail `go-hygiene check` when hit in prod.
+func BlockingRules() map[string]bool {
+	return map[string]bool{
+		RuleRawSQL:           true,
+		RuleEnvOutsideConfig: true,
+		RuleHiddenConst:      true,
+		RuleWiringSetter:     true,
+		RuleInitFunc:         true,
+		RuleMockgen:          true,
+		RuleDDDLayerDir:      true,
+	}
+}
