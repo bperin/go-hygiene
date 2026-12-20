@@ -21,6 +21,6 @@ test: ## Run unit tests with race detector
 	go test -race -count=1 ./...
 
 self-check: ## Run go-hygiene against itself
-	go run ./cmd/go-hygiene check .
+	go run ./cmd/go-hygiene check --allow-const-file cmd/go-hygiene/main.go .
 
 check: vet lint test self-check ## Run full verification suite

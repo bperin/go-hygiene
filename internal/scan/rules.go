@@ -114,10 +114,13 @@ func checkTypeAliasShims(ctx fileContext, decl *ast.GenDecl) []Finding {
 }
 
 func checkHiddenConst(ctx fileContext, decl *ast.GenDecl) []Finding {
-	if decl.Tok != token.CONST || ctx.inConfig || ctx.inConsts || ctx.allowConst {
+	if ctx.inConfig || ctx.inConsts || ctx.allowConst {
 		return nil
 	}
-	if isDomainEnumBlock(decl) {
+	if decl.Tok == token.VAR {
+		return checkLiteralVars(ctx, decl)
+	}
+	if decl.Tok != token.CONST || isDomainEnumBlock(decl) {
 		return nil
 	}
 	return []Finding{{
@@ -127,6 +130,29 @@ func checkHiddenConst(ctx fileContext, decl *ast.GenDecl) []Finding {
 		Line:    ctx.fset.Position(decl.Pos()).Line,
 		Message: "non-enum const outside config/constants",
 	}}
+}
+
+func checkLiteralVars(ctx fileContext, decl *ast.GenDecl) []Finding {
+	var out []Finding
+	for _, spec := range decl.Specs {
+		vs, ok := spec.(*ast.ValueSpec)
+		if !ok {
+			continue
+		}
+		for _, val := range vs.Values {
+			if _, isLit := val.(*ast.BasicLit); !isLit {
+				continue
+			}
+			out = append(out, Finding{
+				Rule:    constants.RuleHiddenConst,
+				Kind:    ctx.kind,
+				Path:    ctx.rel,
+				Line:    ctx.fset.Position(vs.Pos()).Line,
+				Message: "hardcoded literal var outside config/constants (use config, constants, or defined enum)",
+			})
+		}
+	}
+	return out
 }
 
 func isDomainEnumBlock(decl *ast.GenDecl) bool {

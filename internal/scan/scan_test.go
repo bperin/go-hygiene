@@ -289,3 +289,47 @@ type testBuf = int
 		t.Errorf("blocking = %d, want 3; got %+v", len(blocking), blocking)
 	}
 }
+
+func TestScanHardcodedLiteralVar(t *testing.T) {
+	dir := t.TempDir()
+
+	// Hardcoded literal vars outside config/constants must block.
+	writeTempFile(t, dir, "internal/vars/bad.go", `package vars
+
+import (
+	"errors"
+	"regexp"
+	"time"
+)
+
+var prompt = "hardcoded"
+var limit = 42
+var errBoom = errors.New("boom")
+var pat = regexp.MustCompile("abc")
+var wait = time.Duration(5)
+var tags = []string{"a", "b"}
+`)
+
+	// Allowlisted constant file suppresses both const and literal var.
+	writeTempFile(t, dir, "internal/models/constants.go", `package models
+
+const DefaultModel = "gemini-3.5-flash-lite"
+var DefaultPrompt = "allowed"
+`)
+
+	res, err := Scan(dir, Options{
+		AllowConstFiles: []string{"./internal/models/constants.go"},
+	})
+	if err != nil {
+		t.Fatalf("Scan: %v", err)
+	}
+
+	got := res.Counts[constants.RuleHiddenConst]
+	if got.Prod != 2 || got.Test != 0 {
+		t.Errorf("rule hidden_const: got (prod=%d, test=%d), want (prod=2, test=0); findings=%+v", got.Prod, got.Test, res.Findings)
+	}
+	blocking := res.BlockingFindings(false)
+	if len(blocking) != 2 {
+		t.Errorf("blocking = %d, want 2; got %+v", len(blocking), blocking)
+	}
+}

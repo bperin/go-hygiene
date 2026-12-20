@@ -68,7 +68,7 @@ Download archives for `darwin/{arm64,amd64}`, `linux/{amd64,arm64}`, and `window
 | --- | --- | --- |
 | `raw_sql` | Prod only (`--fail-test-sql` for tests) | DB `.Query`/`.QueryRow`/`.Exec` calls (excluding `.URL.Query()`, `os/exec`, and PostgreSQL `LISTEN ` / `UNLISTEN ` session commands) and SQL string literals outside `sqlc/`, generated files, `integrationtest/` packages, and `--allow-raw-sql` paths. |
 | `env_outside_config` | Yes | `os.Getenv`, `os.LookupEnv`, `os.Environ` in non-test files outside `--config-dir`. |
-| `hidden_const` | Yes | Non-enum `const` declarations outside `--config-dir`, `--constants-dir`, and `--allow-const-file` paths. Typed domain enums (`type Role string; const Admin Role = "admin"`) are allowed. |
+| `hidden_const` | Yes | Non-enum `const` declarations and top-level hardcoded literal `var` declarations (`*ast.BasicLit` initializers; `errors.New`, `regexp.MustCompile`, calls, and composite literals are allowed) outside `--config-dir`, `--constants-dir`, and `--allow-const-file` paths. Typed domain enums (`type Role string; const Admin Role = "admin"`) are allowed. |
 | `type_alias_shim` | Yes | Type alias declarations (`type Foo = bar.Foo`, `type chunkSize = int`) in non-test code. Use the target type directly or a defined type. |
 | `wiring_setter` | Yes | Receiver `Set*` methods without `context.Context` that assign a parameter onto a receiver field (constructor DI instead). |
 | `init_func` | Yes | `func init()` in non-test files. |
