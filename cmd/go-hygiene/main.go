@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/bperin/go-hygiene/internal/config"
 	"github.com/bperin/go-hygiene/internal/duplicates"
@@ -54,11 +55,30 @@ func run(args []string) int {
 	}
 }
 
+type stringSliceFlag []string
+
+func (f *stringSliceFlag) String() string {
+	return strings.Join(*f, ",")
+}
+
+func (f *stringSliceFlag) Set(val string) error {
+	for _, part := range strings.Split(val, ",") {
+		if trimmed := strings.TrimSpace(part); trimmed != "" {
+			*f = append(*f, trimmed)
+		}
+	}
+	return nil
+}
+
 func parseFlags(cmd string, args []string) (config.Options, error) {
 	opts := config.Default()
+	var skipDirs stringSliceFlag
+	var allowRawSQL stringSliceFlag
 	fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
 	fs.StringVar(&opts.ConfigDir, "config-dir", opts.ConfigDir, "directory allowed to read env vars")
 	fs.StringVar(&opts.ConstantsDir, "constants-dir", opts.ConstantsDir, "directory allowed to hold shared constants")
+	fs.Var(&skipDirs, "skip-dir", "directory name or repo-relative path to skip (repeatable or comma-separated)")
+	fs.Var(&allowRawSQL, "allow-raw-sql", "repo-relative file path allowed to contain raw SQL/DDL (repeatable or comma-separated)")
 	fs.IntVar(&opts.MaxLOC, "max-loc", opts.MaxLOC, "max LOC before oversized_file warning")
 	fs.IntVar(&opts.MinDupLines, "min-dup-lines", opts.MinDupLines, "minimum function lines for duplicate scan")
 	fs.Float64Var(&opts.MinSimilarity, "min-similarity", opts.MinSimilarity, "minimum Jaccard similarity for overlaps")
@@ -70,6 +90,8 @@ func parseFlags(cmd string, args []string) (config.Options, error) {
 	if err := fs.Parse(args); err != nil {
 		return opts, err
 	}
+	opts.SkipDirs = skipDirs
+	opts.AllowRawSQL = allowRawSQL
 	if fs.NArg() > 0 {
 		opts.TargetDir = fs.Arg(0)
 	}
@@ -80,6 +102,8 @@ func runCheck(opts config.Options) int {
 	res, err := scan.Scan(opts.TargetDir, scan.Options{
 		ConfigDir:    opts.ConfigDir,
 		ConstantsDir: opts.ConstantsDir,
+		SkipDirs:     opts.SkipDirs,
+		AllowRawSQL:  opts.AllowRawSQL,
 		MaxLOC:       opts.MaxLOC,
 	})
 	if err != nil {
@@ -90,6 +114,7 @@ func runCheck(opts config.Options) int {
 		MinLines:      opts.MinDupLines,
 		MinSimilarity: opts.MinSimilarity,
 		IncludeTests:  false,
+		SkipDirs:      opts.SkipDirs,
 	})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "duplicate scan failed: %v\n", err)
@@ -113,6 +138,7 @@ func runDuplicates(opts config.Options) int {
 		MinLines:      opts.MinDupLines,
 		MinSimilarity: opts.MinSimilarity,
 		IncludeTests:  opts.IncludeTests,
+		SkipDirs:      opts.SkipDirs,
 	})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "duplicate scan failed: %v\n", err)
@@ -136,6 +162,8 @@ func runAudit(opts config.Options) int {
 	res, err := scan.Scan(opts.TargetDir, scan.Options{
 		ConfigDir:    opts.ConfigDir,
 		ConstantsDir: opts.ConstantsDir,
+		SkipDirs:     opts.SkipDirs,
+		AllowRawSQL:  opts.AllowRawSQL,
 		MaxLOC:       opts.MaxLOC,
 	})
 	if err != nil {
@@ -146,6 +174,7 @@ func runAudit(opts config.Options) int {
 		MinLines:      opts.MinDupLines,
 		MinSimilarity: opts.MinSimilarity,
 		IncludeTests:  opts.IncludeTests,
+		SkipDirs:      opts.SkipDirs,
 	})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "duplicate scan failed: %v\n", err)

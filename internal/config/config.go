@@ -15,6 +15,8 @@ type Options struct {
 	TargetDir     string
 	ConfigDir     string
 	ConstantsDir  string
+	SkipDirs      []string
+	AllowRawSQL   []string
 	MaxLOC        int
 	MinDupLines   int
 	MinSimilarity float64

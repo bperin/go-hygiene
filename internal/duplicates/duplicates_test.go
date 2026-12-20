@@ -83,3 +83,39 @@ func sumMap(items map[string]int) int {
 		t.Errorf("ExactClones len = %d, want 1", len(ExactClones(pairs)))
 	}
 }
+
+func TestFindSkipDirs(t *testing.T) {
+	dir := t.TempDir()
+
+	body := `package p
+
+func parseLimit(raw string, fallback int) int {
+	if raw == "" {
+		return fallback
+	}
+	n := len(raw)
+	if n <= 0 {
+		return fallback
+	}
+	if n > 100 {
+		return 100
+	}
+	return n
+}
+`
+	writeFile(t, dir, "a/limit.go", body)
+	writeFile(t, dir, "scripts/limit.go", body)
+	writeFile(t, dir, "internal/gen/limit.go", body)
+
+	pairs, err := Find(dir, Options{
+		MinLines:      8,
+		MinSimilarity: 0.45,
+		SkipDirs:      []string{"scripts", "internal/gen"},
+	})
+	if err != nil {
+		t.Fatalf("Find with SkipDirs: %v", err)
+	}
+	if len(pairs) != 0 {
+		t.Errorf("got %d pairs with SkipDirs, want 0: %+v", len(pairs), pairs)
+	}
+}

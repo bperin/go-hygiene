@@ -21,6 +21,7 @@ type Options struct {
 	MinLines      int
 	MinSimilarity float64
 	IncludeTests  bool
+	SkipDirs      []string
 }
 
 // FuncRef identifies a single Go function declaration.
@@ -81,7 +82,7 @@ func normalizeOpts(opts Options) Options {
 }
 
 func collectProfiles(repo string, opts Options) ([]funcProfile, error) {
-	skipDirs := constants.SkipDirs()
+	skipper := constants.NewDirSkipper(opts.SkipDirs)
 	skipSuffixes := constants.SkipSuffixes()
 	fset := token.NewFileSet()
 	var profiles []funcProfile
@@ -91,7 +92,11 @@ func collectProfiles(repo string, opts Options) ([]funcProfile, error) {
 			return walkErr
 		}
 		if d.IsDir() {
-			if path != repo && skipDirs[d.Name()] {
+			skip, skipErr := shouldSkipDir(repo, path, d.Name(), skipper)
+			if skipErr != nil {
+				return skipErr
+			}
+			if skip {
 				return filepath.SkipDir
 			}
 			return nil
@@ -107,6 +112,17 @@ func collectProfiles(repo string, opts Options) ([]funcProfile, error) {
 		return nil
 	})
 	return profiles, err
+}
+
+func shouldSkipDir(repo, path, name string, skipper constants.DirSkipper) (bool, error) {
+	if path == repo {
+		return false, nil
+	}
+	rel, err := filepath.Rel(repo, path)
+	if err != nil {
+		return false, err
+	}
+	return skipper.Skip(filepath.ToSlash(rel), name), nil
 }
 
 func eligibleFile(name string, skipSuffixes []string, includeTests bool) bool {

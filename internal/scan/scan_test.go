@@ -129,3 +129,101 @@ func helper(d interface{ Exec(string) }) {
 		t.Errorf("blocking (failTestSQL=true) = %d, want 9", got)
 	}
 }
+
+func TestScanSkipDirsIntegrationTestSessionProtocolAndAllowRawSQL(t *testing.T) {
+	dir := t.TempDir()
+
+	// Skipped by dir name.
+	writeTempFile(t, dir, "scripts/tool.go", `package scripts
+import "os"
+func Read() string { return os.Getenv("IGNORED") }
+`)
+
+	// Skipped by repo-relative path.
+	writeTempFile(t, dir, "internal/gen/helper.go", `package gen
+import "os"
+func Read() string { return os.Getenv("IGNORED_REL") }
+`)
+
+	// Same basename "gen" under a different path must NOT be skipped.
+	writeTempFile(t, dir, "internal/other/gen/real.go", `package gen
+import "os"
+func Read() string { return os.Getenv("REAL_ENV") }
+`)
+
+	// Shared integration test harness package must be classified as test.
+	writeTempFile(t, dir, "internal/integrationtest/harness.go", `package integrationtest
+func Setup(d interface{ Exec(string) }) {
+	d.Exec("DELETE FROM items")
+}
+`)
+
+	// Substring match "integrationtester" must stay prod.
+	writeTempFile(t, dir, "internal/integrationtester/prod.go", `package integrationtester
+func Run(d interface{ Exec(string) }) {
+	d.Exec("DELETE FROM items")
+}
+`)
+
+	// PostgreSQL LISTEN / UNLISTEN session protocol commands must not be raw_sql.
+	writeTempFile(t, dir, "internal/pubsub/listen.go", `package pubsub
+import "context"
+func Sub(ctx context.Context, conn interface{ Exec(context.Context, string) }, ch string) {
+	conn.Exec(ctx, "LISTEN "+ch)
+	conn.Exec(ctx, "unlisten "+ch)
+	conn.Exec(ctx, "UNLISTEN *")
+}
+func SubNoCtx(conn interface{ Exec(string) }, ch string) {
+	conn.Exec("listen " + ch + "_events")
+}
+`)
+
+	// Explicitly allowlisted DDL/bootstrap file: raw_sql skipped, env_outside_config still flagged.
+	writeTempFile(t, dir, "internal/infra/postgres/schema_generation.go", `package postgres
+import "os"
+func Bootstrap(d interface{ Exec(string) }) string {
+	d.Exec("SELECT id FROM pg_tables")
+	return os.Getenv("STILL_BLOCKED")
+}
+`)
+
+	// Root main.go entrypoint may use context.Background() without ctx_background warning.
+	writeTempFile(t, dir, "main.go", `package main
+import "context"
+func main() {
+	_ = context.Background()
+}
+`)
+
+	res, err := Scan(dir, Options{
+		SkipDirs:    []string{"scripts", "internal/gen"},
+		AllowRawSQL: []string{"./internal/infra/postgres/schema_generation.go"},
+	})
+	if err != nil {
+		t.Fatalf("Scan: %v", err)
+	}
+
+	assertCount := func(rule string, prod, test int) {
+		t.Helper()
+		got := res.Counts[rule]
+		if got.Prod != prod || got.Test != test {
+			t.Errorf("rule %s: got (prod=%d, test=%d), want (prod=%d, test=%d); findings=%+v", rule, got.Prod, got.Test, prod, test, res.Findings)
+		}
+	}
+
+	// env_outside_config: internal/other/gen/real.go + schema_generation.go
+	assertCount(constants.RuleEnvOutsideConfig, 2, 0)
+	// raw_sql: prod in integrationtester (call + literal), test in integrationtest (call + literal)
+	assertCount(constants.RuleRawSQL, 2, 2)
+	// ctx_background: root main.go is treated as a command entrypoint.
+	assertCount(constants.RuleCtxBackground, 0, 0)
+
+	// Blocking (failTestSQL=false): 2 env_outside_config + 2 prod raw_sql = 4.
+	if got := len(res.BlockingFindings(false)); got != 4 {
+		t.Errorf("blocking (failTestSQL=false) = %d, want 4; got %+v", got, res.BlockingFindings(false))
+	}
+	// Blocking (failTestSQL=true): + 2 test raw_sql = 6.
+	if got := len(res.BlockingFindings(true)); got != 6 {
+		t.Errorf("blocking (failTestSQL=true) = %d, want 6; got %+v", got, res.BlockingFindings(true))
+	}
+}

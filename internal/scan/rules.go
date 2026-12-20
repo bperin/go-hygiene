@@ -11,14 +11,15 @@ import (
 )
 
 type fileContext struct {
-	rel      string
-	kind     string
-	inConfig bool
-	inConsts bool
-	inCmd    bool
-	inSQLC   bool
-	fset     *token.FileSet
-	file     *ast.File
+	rel         string
+	kind        string
+	inConfig    bool
+	inConsts    bool
+	inCmd       bool
+	inSQLC      bool
+	allowRawSQL bool
+	fset        *token.FileSet
+	file        *ast.File
 }
 
 var sqlLiteralPattern = regexp.MustCompile(`(?is)\b(SELECT\s+.+\s+FROM|INSERT\s+INTO|UPDATE\s+[a-z_][a-z0-9_]*\s+SET|DELETE\s+FROM)\b`)
@@ -257,10 +258,10 @@ func checkCtxBackground(ctx fileContext, sel *ast.SelectorExpr) (Finding, bool) 
 }
 
 func checkDBCall(ctx fileContext, call *ast.CallExpr, sel *ast.SelectorExpr, dbMethods map[string]bool) (Finding, bool) {
-	if ctx.inSQLC || !dbMethods[sel.Sel.Name] || len(call.Args) == 0 {
+	if ctx.inSQLC || ctx.allowRawSQL || !dbMethods[sel.Sel.Name] || len(call.Args) == 0 {
 		return Finding{}, false
 	}
-	if isURLOrExecReceiver(sel.X) {
+	if isURLOrExecReceiver(sel.X) || isSessionProtocolCall(call) {
 		return Finding{}, false
 	}
 	return Finding{
@@ -270,6 +271,40 @@ func checkDBCall(ctx fileContext, call *ast.CallExpr, sel *ast.SelectorExpr, dbM
 		Line:    ctx.fset.Position(call.Pos()).Line,
 		Message: "direct DB call ." + sel.Sel.Name + "()",
 	}, true
+}
+
+func isSessionProtocolCall(call *ast.CallExpr) bool {
+	if len(call.Args) >= 1 && isSessionProtocolExpr(call.Args[0]) {
+		return true
+	}
+	if len(call.Args) >= 2 && isSessionProtocolExpr(call.Args[1]) {
+		return true
+	}
+	return false
+}
+
+func isSessionProtocolExpr(expr ast.Expr) bool {
+	for {
+		switch e := expr.(type) {
+		case *ast.BinaryExpr:
+			if e.Op != token.ADD {
+				return false
+			}
+			expr = e.X
+		case *ast.BasicLit:
+			if e.Kind != token.STRING {
+				return false
+			}
+			val, err := strconv.Unquote(e.Value)
+			if err != nil {
+				return false
+			}
+			upper := strings.ToUpper(strings.TrimLeft(val, " \t\n\r"))
+			return strings.HasPrefix(upper, "LISTEN ") || strings.HasPrefix(upper, "UNLISTEN ")
+		default:
+			return false
+		}
+	}
 }
 
 func isURLOrExecReceiver(expr ast.Expr) bool {
@@ -283,7 +318,7 @@ func isURLOrExecReceiver(expr ast.Expr) bool {
 }
 
 func checkSQLLiteral(ctx fileContext, n ast.Node) (Finding, bool) {
-	if ctx.inSQLC {
+	if ctx.inSQLC || ctx.allowRawSQL {
 		return Finding{}, false
 	}
 	lit, ok := n.(*ast.BasicLit)

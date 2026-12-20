@@ -2,7 +2,11 @@
 // skipped paths, and TypeSafe Jev API defaults.
 package constants
 
-import "time"
+import (
+	"path/filepath"
+	"strings"
+	"time"
+)
 
 const (
 	DefaultConfigDir     = "internal/config"
@@ -116,4 +120,44 @@ func BlockingRules() map[string]bool {
 		RuleMockgen:          true,
 		RuleDDDLayerDir:      true,
 	}
+}
+
+// DirSkipper matches directory names and repo-relative paths to skip during traversal.
+type DirSkipper struct {
+	names map[string]bool
+	paths map[string]bool
+}
+
+// NewDirSkipper merges the built-in skipped directory names with user-supplied entries.
+func NewDirSkipper(extra []string) DirSkipper {
+	s := DirSkipper{
+		names: SkipDirs(),
+		paths: map[string]bool{},
+	}
+	for _, raw := range extra {
+		clean := NormalizeRelPath(raw)
+		if clean == "" {
+			continue
+		}
+		if strings.Contains(clean, "/") {
+			s.paths[clean] = true
+		} else {
+			s.names[clean] = true
+		}
+	}
+	return s
+}
+
+// Skip reports whether a directory with the given repo-relative slash path and base name should be skipped.
+func (s DirSkipper) Skip(slashRel, baseName string) bool {
+	return s.names[baseName] || s.paths[slashRel]
+}
+
+// NormalizeRelPath converts a path to forward slashes and trims leading "./" and outer slashes.
+func NormalizeRelPath(p string) string {
+	clean := strings.TrimSpace(p)
+	clean = filepath.ToSlash(clean)
+	clean = strings.TrimPrefix(clean, "./")
+	clean = strings.Trim(clean, "/")
+	return clean
 }
