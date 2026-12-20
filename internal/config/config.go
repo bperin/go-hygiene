@@ -12,19 +12,20 @@ import (
 
 // Options holds resolved runtime flags for a go-hygiene command.
 type Options struct {
-	TargetDir     string
-	ConfigDir     string
-	ConstantsDir  string
-	SkipDirs      []string
-	AllowRawSQL   []string
-	MaxLOC        int
-	MinDupLines   int
-	MinSimilarity float64
-	IncludeTests  bool
-	FailTestSQL   bool
-	JSONOutput    bool
-	UseJev        bool
-	EnvFile       string
+	TargetDir       string
+	ConfigDir       string
+	ConstantsDir    string
+	SkipDirs        []string
+	AllowRawSQL     []string
+	AllowConstFiles []string
+	MaxLOC          int
+	MinDupLines     int
+	MinSimilarity   float64
+	IncludeTests    bool
+	FailTestSQL     bool
+	JSONOutput      bool
+	UseJev          bool
+	EnvFile         string
 }
 
 // Default returns baseline command options derived from package constants.

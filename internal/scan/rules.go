@@ -18,6 +18,7 @@ type fileContext struct {
 	inCmd       bool
 	inSQLC      bool
 	allowRawSQL bool
+	allowConst  bool
 	fset        *token.FileSet
 	file        *ast.File
 }
@@ -78,6 +79,7 @@ func checkTopLevelDecls(ctx fileContext) []Finding {
 		switch d := decl.(type) {
 		case *ast.GenDecl:
 			out = append(out, checkHiddenConst(ctx, d)...)
+			out = append(out, checkTypeAliasShims(ctx, d)...)
 		case *ast.FuncDecl:
 			if f, ok := checkInitFunc(ctx, d); ok {
 				out = append(out, f)
@@ -90,8 +92,29 @@ func checkTopLevelDecls(ctx fileContext) []Finding {
 	return out
 }
 
+func checkTypeAliasShims(ctx fileContext, decl *ast.GenDecl) []Finding {
+	if decl.Tok != token.TYPE {
+		return nil
+	}
+	var out []Finding
+	for _, spec := range decl.Specs {
+		ts, ok := spec.(*ast.TypeSpec)
+		if !ok || !ts.Assign.IsValid() {
+			continue
+		}
+		out = append(out, Finding{
+			Rule:    constants.RuleTypeAliasShim,
+			Kind:    ctx.kind,
+			Path:    ctx.rel,
+			Line:    ctx.fset.Position(ts.Pos()).Line,
+			Message: "type alias shim in production code; use the target type directly or a defined type",
+		})
+	}
+	return out
+}
+
 func checkHiddenConst(ctx fileContext, decl *ast.GenDecl) []Finding {
-	if decl.Tok != token.CONST || ctx.inConfig || ctx.inConsts {
+	if decl.Tok != token.CONST || ctx.inConfig || ctx.inConsts || ctx.allowConst {
 		return nil
 	}
 	if isDomainEnumBlock(decl) {

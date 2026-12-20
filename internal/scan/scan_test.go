@@ -227,3 +227,65 @@ func main() {
 		t.Errorf("blocking (failTestSQL=true) = %d, want 6; got %+v", got, res.BlockingFindings(true))
 	}
 }
+
+func TestScanTypeAliasShimAndAllowConstFile(t *testing.T) {
+	dir := t.TempDir()
+
+	// Cross-package and primitive type aliases in prod must block.
+	writeTempFile(t, dir, "internal/alias/alias.go", `package alias
+
+import "bytes"
+
+type Foo = bytes.Buffer
+type chunkSize = int
+`)
+
+	// Defined domain enum type + const must be clean (0 findings).
+	writeTempFile(t, dir, "internal/runs/state.go", `package runs
+
+type RunState string
+
+const StateQueued RunState = "queued"
+`)
+
+	// Allowlisted constant file may hold untyped/builtin constants without findings.
+	writeTempFile(t, dir, "internal/models/constants.go", `package models
+
+const DefaultModel = "gemini-3.5-flash-lite"
+`)
+
+	// Non-allowlisted constant file must still trigger hidden_const.
+	writeTempFile(t, dir, "internal/other/constants.go", `package other
+
+const OtherModel = "bad"
+`)
+
+	// Type aliases in test files do not block.
+	writeTempFile(t, dir, "internal/alias/alias_test.go", `package alias
+
+type testBuf = int
+`)
+
+	res, err := Scan(dir, Options{
+		AllowConstFiles: []string{"./internal/models/constants.go"},
+	})
+	if err != nil {
+		t.Fatalf("Scan: %v", err)
+	}
+
+	assertCount := func(rule string, prod, test int) {
+		t.Helper()
+		got := res.Counts[rule]
+		if got.Prod != prod || got.Test != test {
+			t.Errorf("rule %s: got (prod=%d, test=%d), want (prod=%d, test=%d); findings=%+v", rule, got.Prod, got.Test, prod, test, res.Findings)
+		}
+	}
+
+	assertCount(constants.RuleTypeAliasShim, 2, 0)
+	assertCount(constants.RuleHiddenConst, 1, 0)
+
+	blocking := res.BlockingFindings(false)
+	if len(blocking) != 3 {
+		t.Errorf("blocking = %d, want 3; got %+v", len(blocking), blocking)
+	}
+}

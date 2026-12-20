@@ -74,11 +74,13 @@ func parseFlags(cmd string, args []string) (config.Options, error) {
 	opts := config.Default()
 	var skipDirs stringSliceFlag
 	var allowRawSQL stringSliceFlag
+	var allowConstFiles stringSliceFlag
 	fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
 	fs.StringVar(&opts.ConfigDir, "config-dir", opts.ConfigDir, "directory allowed to read env vars")
 	fs.StringVar(&opts.ConstantsDir, "constants-dir", opts.ConstantsDir, "directory allowed to hold shared constants")
 	fs.Var(&skipDirs, "skip-dir", "directory name or repo-relative path to skip (repeatable or comma-separated)")
 	fs.Var(&allowRawSQL, "allow-raw-sql", "repo-relative file path allowed to contain raw SQL/DDL (repeatable or comma-separated)")
+	fs.Var(&allowConstFiles, "allow-const-file", "repo-relative file path allowed to hold constants (repeatable or comma-separated)")
 	fs.IntVar(&opts.MaxLOC, "max-loc", opts.MaxLOC, "max LOC before oversized_file warning")
 	fs.IntVar(&opts.MinDupLines, "min-dup-lines", opts.MinDupLines, "minimum function lines for duplicate scan")
 	fs.Float64Var(&opts.MinSimilarity, "min-similarity", opts.MinSimilarity, "minimum Jaccard similarity for overlaps")
@@ -92,6 +94,7 @@ func parseFlags(cmd string, args []string) (config.Options, error) {
 	}
 	opts.SkipDirs = skipDirs
 	opts.AllowRawSQL = allowRawSQL
+	opts.AllowConstFiles = allowConstFiles
 	if fs.NArg() > 0 {
 		opts.TargetDir = fs.Arg(0)
 	}
@@ -100,11 +103,12 @@ func parseFlags(cmd string, args []string) (config.Options, error) {
 
 func runCheck(opts config.Options) int {
 	res, err := scan.Scan(opts.TargetDir, scan.Options{
-		ConfigDir:    opts.ConfigDir,
-		ConstantsDir: opts.ConstantsDir,
-		SkipDirs:     opts.SkipDirs,
-		AllowRawSQL:  opts.AllowRawSQL,
-		MaxLOC:       opts.MaxLOC,
+		ConfigDir:       opts.ConfigDir,
+		ConstantsDir:    opts.ConstantsDir,
+		SkipDirs:        opts.SkipDirs,
+		AllowRawSQL:     opts.AllowRawSQL,
+		AllowConstFiles: opts.AllowConstFiles,
+		MaxLOC:          opts.MaxLOC,
 	})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "scan failed: %v\n", err)
@@ -160,11 +164,12 @@ func runDuplicates(opts config.Options) int {
 
 func runAudit(opts config.Options) int {
 	res, err := scan.Scan(opts.TargetDir, scan.Options{
-		ConfigDir:    opts.ConfigDir,
-		ConstantsDir: opts.ConstantsDir,
-		SkipDirs:     opts.SkipDirs,
-		AllowRawSQL:  opts.AllowRawSQL,
-		MaxLOC:       opts.MaxLOC,
+		ConfigDir:       opts.ConfigDir,
+		ConstantsDir:    opts.ConstantsDir,
+		SkipDirs:        opts.SkipDirs,
+		AllowRawSQL:     opts.AllowRawSQL,
+		AllowConstFiles: opts.AllowConstFiles,
+		MaxLOC:          opts.MaxLOC,
 	})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "scan failed: %v\n", err)

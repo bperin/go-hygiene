@@ -24,6 +24,8 @@ func TestParseFlagsRepeatableAndCommaSeparated(t *testing.T) {
 		"--skip-dir", "internal/gen",
 		"--allow-raw-sql", "internal/infra/postgres/schema_generation.go,internal/infra/postgres/bootstrap.go",
 		"--allow-raw-sql", "internal/infra/postgres/init_schema.go",
+		"--allow-const-file", "internal/models/constants.go,internal/config/defaults.go",
+		"--allow-const-file", "internal/other/constants.go",
 		"./myrepo",
 	})
 	if err != nil {
@@ -40,6 +42,14 @@ func TestParseFlagsRepeatableAndCommaSeparated(t *testing.T) {
 	}
 	if !reflect.DeepEqual(opts.AllowRawSQL, wantAllow) {
 		t.Errorf("AllowRawSQL = %v, want %v", opts.AllowRawSQL, wantAllow)
+	}
+	wantConstFiles := []string{
+		"internal/models/constants.go",
+		"internal/config/defaults.go",
+		"internal/other/constants.go",
+	}
+	if !reflect.DeepEqual(opts.AllowConstFiles, wantConstFiles) {
+		t.Errorf("AllowConstFiles = %v, want %v", opts.AllowConstFiles, wantConstFiles)
 	}
 	if opts.TargetDir != "./myrepo" {
 		t.Errorf("TargetDir = %q, want ./myrepo", opts.TargetDir)

@@ -16,11 +16,12 @@ import (
 
 // Options configures repository scanning paths and thresholds.
 type Options struct {
-	ConfigDir    string
-	ConstantsDir string
-	SkipDirs     []string
-	AllowRawSQL  []string
-	MaxLOC       int
+	ConfigDir       string
+	ConstantsDir    string
+	SkipDirs        []string
+	AllowRawSQL     []string
+	AllowConstFiles []string
+	MaxLOC          int
 }
 
 // Finding represents a single rule hit in a source file or directory.
@@ -71,6 +72,7 @@ func Scan(repo string, opts Options) (Result, error) {
 	}
 	skipper := constants.NewDirSkipper(opts.SkipDirs)
 	allowRawSQL := buildPathSet(opts.AllowRawSQL)
+	allowConstFiles := buildPathSet(opts.AllowConstFiles)
 	skipSuffixes := constants.SkipSuffixes()
 	dddDirs := constants.DDDLayerDirs()
 	fset := token.NewFileSet()
@@ -85,7 +87,7 @@ func Scan(repo string, opts Options) (Result, error) {
 		if !shouldScanFile(d.Name(), skipSuffixes) {
 			return nil
 		}
-		return scanGoFile(absRepo, path, fset, opts, allowRawSQL, &res)
+		return scanGoFile(absRepo, path, fset, opts, allowRawSQL, allowConstFiles, &res)
 	})
 	if err != nil {
 		return Result{}, err
@@ -170,7 +172,7 @@ func shouldScanFile(name string, skipSuffixes []string) bool {
 	return true
 }
 
-func scanGoFile(repo, path string, fset *token.FileSet, opts Options, allowRawSQL map[string]bool, res *Result) error {
+func scanGoFile(repo, path string, fset *token.FileSet, opts Options, allowRawSQL, allowConstFiles map[string]bool, res *Result) error {
 	src, err := os.ReadFile(path)
 	if err != nil {
 		return err
@@ -198,6 +200,7 @@ func scanGoFile(repo, path string, fset *token.FileSet, opts Options, allowRawSQ
 		inCmd:       isCmdEntrypoint(rel),
 		inSQLC:      strings.Contains(rel, "/sqlc/"),
 		allowRawSQL: allowRawSQL[rel],
+		allowConst:  allowConstFiles[rel],
 		fset:        fset,
 		file:        file,
 	}

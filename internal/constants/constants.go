@@ -29,6 +29,7 @@ const (
 	RuleMockgen          = "mockgen"
 	RuleDDDLayerDir      = "ddd_layer_dir"
 	RuleOversizedFile    = "oversized_file"
+	RuleTypeAliasShim    = "type_alias_shim"
 
 	KindProd = "prod"
 	KindTest = "test"
@@ -119,6 +120,7 @@ func BlockingRules() map[string]bool {
 		RuleInitFunc:         true,
 		RuleMockgen:          true,
 		RuleDDDLayerDir:      true,
+		RuleTypeAliasShim:    true,
 	}
 }
 
