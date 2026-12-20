@@ -26,8 +26,8 @@ cmd/go-hygiene
 | `internal/constants` | Shared compile-time rule IDs, skipped directories/suffixes, similarity thresholds, archmap defaults/markers, embedding defaults, and Jev endpoint/model constants. |
 | `internal/cache` | Shared SHA-256 disk cache helper (`0o700`/`0o600` perms) used by `internal/jev` and `internal/embed`. |
 | `internal/embed` | Optional, LLM-agnostic OpenAI-compatible `/v1/embeddings` HTTP client, bounded response reader, SHA-256 cache, cosine similarity, and centroid helpers. |
-| `internal/archmap` | Package dependency inventory, intra-package symbol clusters (`split_candidate`), feature envy (`misplaced_file`), thin wrappers (`thin_wrapper`), identifier TF-IDF vectors, optional embedding centroid notes, and deterministic marker-wrapped Markdown output with `--check` drift detection. |
-| `internal/scan` | Repository walker and `go/ast` hygiene rule evaluator (`prod`, `test`, `mock`). |
+| `internal/archmap` | Package dependency inventory, intra-package symbol clusters (`split_candidate`), feature envy (`misplaced_file`, excluding adapter subpackage → direct parent refs), thin wrappers (`thin_wrapper`), identifier TF-IDF vectors, optional embedding centroid notes, and deterministic marker-wrapped Markdown output with `--check` drift detection. |
+| `internal/scan` | Repository walker and `go/ast` hygiene + warning-first SOLID rule evaluator (`prod`, `test`, `mock`). |
 | `internal/duplicates` | Normalized Go AST token-shingle duplicate finder preserving `CALL:` / `TYPE:` / `SEL:` symbols while anonymizing locals (`exact_clone`, `structural_overlap`), plus optional embedding similarity. |
 | `internal/jev` | Optional TypeSafe System One (`/v1/systemone`) HTTP client, batching, SHA-256 temp cache, and truth-table verdicts. |
 | `internal/report` | Terminal text, Markdown map, and JSON output formatting. |

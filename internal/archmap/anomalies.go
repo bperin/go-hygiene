@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"go/ast"
 	"math"
+	"path"
 	"sort"
 	"strings"
 	"unicode"
@@ -173,7 +174,20 @@ func detectEnvyAndWrappers(pw *pkgWork, envyRatio float64) []Anomaly {
 	return anomalies
 }
 
+func adapterParent(pkgRel string) string {
+	base := path.Base(pkgRel)
+	if !constants.AdapterSubpackages()[base] {
+		return ""
+	}
+	parent := path.Dir(pkgRel)
+	if parent == "." || parent == "" || parent == "/" {
+		return ""
+	}
+	return parent
+}
+
 func detectFileEnvy(fi *fileInfo, pw *pkgWork, envyRatio float64) (Anomaly, bool) {
+	parent := adapterParent(pw.rel)
 	crossRefs := make(map[string]int)
 	totalCross := 0
 	ast.Inspect(fi.astFile, func(n ast.Node) bool {
@@ -185,7 +199,7 @@ func detectFileEnvy(fi *fileInfo, pw *pkgWork, envyRatio float64) (Anomaly, bool
 		if !ok {
 			return true
 		}
-		if target, isInternal := fi.imports[id.Name]; isInternal && target != pw.rel {
+		if target, isInternal := fi.imports[id.Name]; isInternal && target != pw.rel && target != parent {
 			crossRefs[target]++
 			totalCross++
 		}

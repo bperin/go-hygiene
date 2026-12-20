@@ -90,6 +90,7 @@ func parseFlags(cmd string, args []string) (config.Options, error) {
 	fs.Float64Var(&opts.MinSimilarity, "min-similarity", opts.MinSimilarity, "minimum Jaccard similarity for overlaps")
 	fs.BoolVar(&opts.IncludeTests, "include-tests", opts.IncludeTests, "include *_test.go in duplicate scan")
 	fs.BoolVar(&opts.FailTestSQL, "fail-test-sql", opts.FailTestSQL, "fail check on raw SQL in test files")
+	fs.BoolVar(&opts.FailSOLID, "fail-solid", opts.FailSOLID, "fail check on structural SOLID violations (concrete_type_switch remains warning)")
 	fs.BoolVar(&opts.JSONOutput, "json", opts.JSONOutput, "emit JSON output")
 	fs.BoolVar(&opts.UseJev, "jev", opts.UseJev, "run optional TypeSafe Jev semantic triage")
 	fs.StringVar(&opts.EnvFile, "env-file", opts.EnvFile, "optional .env file for TYPESAFE_API_KEY / EMBED_API_KEY")
@@ -134,7 +135,7 @@ func runCheck(opts config.Options) int {
 		return 2
 	}
 	clones := duplicates.ExactClones(pairs)
-	blocking := res.BlockingFindings(opts.FailTestSQL)
+	blocking := res.BlockingFindings(opts.FailTestSQL, opts.FailSOLID)
 	emit(opts.JSONOutput, report.Bundle{
 		Scan:       &res,
 		Blocking:   blocking,

@@ -75,6 +75,8 @@ func Scan(repo string, opts Options) (Result, error) {
 	allowConstFiles := buildPathSet(opts.AllowConstFiles)
 	skipSuffixes := constants.SkipSuffixes()
 	dddDirs := constants.DDDLayerDirs()
+	modPath := readModulePath(absRepo)
+	solidIdx := newSolidIndex()
 	fset := token.NewFileSet()
 
 	err = filepath.WalkDir(absRepo, func(path string, d fs.DirEntry, walkErr error) error {
@@ -87,32 +89,47 @@ func Scan(repo string, opts Options) (Result, error) {
 		if !shouldScanFile(d.Name(), skipSuffixes) {
 			return nil
 		}
-		return scanGoFile(absRepo, path, fset, opts, allowRawSQL, allowConstFiles, &res)
+		return scanGoFile(absRepo, path, modPath, fset, opts, allowRawSQL, allowConstFiles, solidIdx, &res)
 	})
 	if err != nil {
 		return Result{}, err
+	}
+	for _, f := range solidIdx.producerFindings() {
+		addFinding(&res, f)
 	}
 	sort.Strings(res.DDDLayerDirs)
 	return res, nil
 }
 
 // BlockingFindings returns violations that fail `go-hygiene check`.
-func (r Result) BlockingFindings(failTestSQL bool) []Finding {
+// When failSOLID is true, structural SOLID rules (excluding concrete_type_switch)
+// are promoted to blocking for production files.
+func (r Result) BlockingFindings(failTestSQL, failSOLID bool) []Finding {
 	blocking := constants.BlockingRules()
+	solidBlocking := constants.SOLIDBlockingRules()
 	var out []Finding
 	for _, f := range r.Findings {
-		if !blocking[f.Rule] {
-			continue
+		if isBlockingFinding(f, blocking, solidBlocking, failTestSQL, failSOLID) {
+			out = append(out, f)
 		}
-		if f.Rule == constants.RuleRawSQL && f.Kind != constants.KindProd && !failTestSQL {
-			continue
-		}
-		if f.Rule != constants.RuleMockgen && f.Rule != constants.RuleDDDLayerDir && f.Kind != constants.KindProd && f.Rule != constants.RuleRawSQL {
-			continue
-		}
-		out = append(out, f)
 	}
 	return out
+}
+
+func isBlockingFinding(f Finding, blocking, solidBlocking map[string]bool, failTestSQL, failSOLID bool) bool {
+	if failSOLID && solidBlocking[f.Rule] && f.Kind == constants.KindProd {
+		return true
+	}
+	if !blocking[f.Rule] {
+		return false
+	}
+	if f.Rule == constants.RuleRawSQL {
+		return f.Kind == constants.KindProd || failTestSQL
+	}
+	if f.Rule == constants.RuleMockgen || f.Rule == constants.RuleDDDLayerDir {
+		return true
+	}
+	return f.Kind == constants.KindProd
 }
 
 func normalizeOptions(opts Options) Options {
@@ -172,7 +189,7 @@ func shouldScanFile(name string, skipSuffixes []string) bool {
 	return true
 }
 
-func scanGoFile(repo, path string, fset *token.FileSet, opts Options, allowRawSQL, allowConstFiles map[string]bool, res *Result) error {
+func scanGoFile(repo, path, modPath string, fset *token.FileSet, opts Options, allowRawSQL, allowConstFiles map[string]bool, solidIdx *solidIndex, res *Result) error {
 	src, err := os.ReadFile(path)
 	if err != nil {
 		return err
@@ -195,6 +212,7 @@ func scanGoFile(repo, path string, fset *token.FileSet, opts Options, allowRawSQ
 	ctx := fileContext{
 		rel:         rel,
 		kind:        kind,
+		modPath:     modPath,
 		inConfig:    isUnderDir(rel, opts.ConfigDir),
 		inConsts:    isUnderDir(rel, opts.ConstantsDir),
 		inCmd:       isCmdEntrypoint(rel),
@@ -204,6 +222,7 @@ func scanGoFile(repo, path string, fset *token.FileSet, opts Options, allowRawSQ
 		fset:        fset,
 		file:        file,
 	}
+	solidIdx.recordFile(ctx)
 	findings := evaluateFile(ctx)
 	if kind == constants.KindMock {
 		findings = append(findings, Finding{

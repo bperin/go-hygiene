@@ -9,15 +9,18 @@ import (
 )
 
 const (
-	DefaultConfigDir     = "internal/config"
-	DefaultConstantsDir  = "internal/constants"
-	DefaultMaxLOC        = 500
-	DefaultMinDupLines   = 8
-	DefaultMinSimilarity = 0.45
-	ExactCloneSimilarity = 0.85
-	ShingleSize          = 5
-	MinShingles          = 3
-	MaxDuplicatePairs    = 50
+	DefaultConfigDir           = "internal/config"
+	DefaultConstantsDir        = "internal/constants"
+	DefaultMaxLOC              = 500
+	DefaultMinDupLines         = 8
+	DefaultMinSimilarity       = 0.45
+	ExactCloneSimilarity       = 0.85
+	ShingleSize                = 5
+	MinShingles                = 3
+	MaxDuplicatePairs          = 50
+	DefaultMaxInterfaceMethods = 5
+	DefaultMaxStructFields     = 12
+	DefaultMaxTypeSwitchArms   = 4
 
 	DefaultMinClusterSize = 2
 	DefaultEnvyRatio      = 0.5
@@ -30,17 +33,22 @@ const (
 	AnomalyMisplacedFile  = "misplaced_file"
 	AnomalyThinWrapper    = "thin_wrapper"
 
-	RuleRawSQL           = "raw_sql"
-	RuleEnvOutsideConfig = "env_outside_config"
-	RuleHiddenConst      = "hidden_const"
-	RuleWiringSetter     = "wiring_setter"
-	RuleInitFunc         = "init_func"
-	RuleCtxBackground    = "ctx_background"
-	RuleSwallowedError   = "swallowed_error"
-	RuleMockgen          = "mockgen"
-	RuleDDDLayerDir      = "ddd_layer_dir"
-	RuleOversizedFile    = "oversized_file"
-	RuleTypeAliasShim    = "type_alias_shim"
+	RuleRawSQL              = "raw_sql"
+	RuleEnvOutsideConfig    = "env_outside_config"
+	RuleHiddenConst         = "hidden_const"
+	RuleWiringSetter        = "wiring_setter"
+	RuleInitFunc            = "init_func"
+	RuleCtxBackground       = "ctx_background"
+	RuleSwallowedError      = "swallowed_error"
+	RuleMockgen             = "mockgen"
+	RuleDDDLayerDir         = "ddd_layer_dir"
+	RuleOversizedFile       = "oversized_file"
+	RuleTypeAliasShim       = "type_alias_shim"
+	RuleFatInterface        = "fat_interface"
+	RuleProducerInterface   = "producer_interface"
+	RuleFeatureImportsInfra = "feature_imports_infra"
+	RuleFatStruct           = "fat_struct"
+	RuleConcreteTypeSwitch  = "concrete_type_switch"
 
 	KindProd = "prod"
 	KindTest = "test"
@@ -141,6 +149,29 @@ func BlockingRules() map[string]bool {
 		RuleMockgen:          true,
 		RuleDDDLayerDir:      true,
 		RuleTypeAliasShim:    true,
+	}
+}
+
+// SOLIDBlockingRules returns the structural SOLID rules promoted to blocking when --fail-solid is set.
+// concrete_type_switch remains warning-only even with --fail-solid.
+func SOLIDBlockingRules() map[string]bool {
+	return map[string]bool{
+		RuleFatInterface:        true,
+		RuleProducerInterface:   true,
+		RuleFeatureImportsInfra: true,
+		RuleFatStruct:           true,
+	}
+}
+
+// AdapterSubpackages lists subpackage names treated as adapters over their direct parent feature package.
+func AdapterSubpackages() map[string]bool {
+	return map[string]bool{
+		"http":     true,
+		"postgres": true,
+		"gcs":      true,
+		"grpc":     true,
+		"cli":      true,
+		"worker":   true,
 	}
 }
 

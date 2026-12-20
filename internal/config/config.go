@@ -23,6 +23,7 @@ type Options struct {
 	MinSimilarity   float64
 	IncludeTests    bool
 	FailTestSQL     bool
+	FailSOLID       bool
 	JSONOutput      bool
 	UseJev          bool
 	EnvFile         string

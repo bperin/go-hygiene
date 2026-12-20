@@ -59,6 +59,7 @@ Download archives for `darwin/{arm64,amd64}`, `linux/{amd64,arm64}`, and `window
 - `--min-similarity 0.45` — Jaccard similarity threshold for `structural_overlap`.
 - `--include-tests` — include `*_test.go` in duplicate scanning.
 - `--fail-test-sql` — fail `check` on raw SQL inside test files as well as production code.
+- `--fail-solid` — fail `check` on structural SOLID violations (`fat_interface`, `producer_interface`, `feature_imports_infra`, `fat_struct`). `concrete_type_switch` stays warning-only.
 - `--json` — emit machine-readable JSON.
 - `--check <md>` — verify `<!-- go-hygiene:map:start -->` ... `<!-- go-hygiene:map:end -->` in `<md>` matches generated `map` output verbatim.
 - `--min-cluster-size 2` — minimum disconnected symbol cluster size for `split_candidate` anomalies in `map`.
@@ -83,6 +84,13 @@ Download archives for `darwin/{arm64,amd64}`, `linux/{amd64,arm64}`, and `window
 | `ctx_background` | Warning | `context.Background()` / `context.TODO()` in non-test files outside `cmd/` and root `main.go`. |
 | `swallowed_error` | Warning | `_ = x.Close/Rollback/Exec/Shutdown/Flush(...)` in non-test files. |
 | `oversized_file` | Warning | Non-generated files exceeding `--max-loc` lines. |
+| `fat_interface` (`I`) | Warning (`--fail-solid` to block) | Exported interfaces with `> 5` explicit methods (embedded interfaces excluded). |
+| `producer_interface` (`D`) | Warning (`--fail-solid` to block) | `New` / `New*` constructors returning an interface declared in the same package (directly or as first result before `error`). |
+| `feature_imports_infra` (`D`) | Warning (`--fail-solid` to block) | Non-composition packages outside `cmd/`, `internal/api`, `internal/infra`, and `internal/config` importing `<module>/internal/infra` or `<module>/internal/infra/*` directly. Skipped when `go.mod` is unreadable. |
+| `fat_struct` (`S`) | Warning (`--fail-solid` to block) | Struct types with `> 12` fields. |
+| `concrete_type_switch` (`O`) | Warning (always advisory) | Type switches with `>= 4` concrete arms (pure `go/ast` node switches skipped). Remains warning-only even with `--fail-solid`. |
+
+> **Note on `L` (Liskov Substitution Principle):** Static AST analysis cannot prove behavioral substitutability (preconditions, postconditions, invariants, or error semantics across implementations). `go-hygiene` therefore covers structural `S`, `I`, and `D` checks plus advisory `O` signals only; verify `L` with contract/interface tests and code review.
 
 Exact cross-file AST clones (`similarity >= 0.85`) in production code also block `go-hygiene check`. Duplicate normalization preserves `CALL:<name>`, `TYPE:<name>`, and `SEL:<name>` symbols while anonymizing local variable names as `ID`, keeping short cloned helpers accurate even at `--min-dup-lines 4` without flooding `structural_overlap` on HTTP handler boilerplate.
 
@@ -96,7 +104,7 @@ go-hygiene map --json --min-cluster-size 2 --envy-ratio 0.5 .
 
 - Parses `go.mod` and non-test, non-generated `.go` files (reusing built-in skip rules and `--skip-dir`).
 - Reports package inventory (files, prod LOC, exported types/funcs, internal imports, fan-in/fan-out) and pure-Go camelCase/snake_case identifier TF-IDF top terms.
-- Flags `split_candidate` (disconnected intra-package symbol clusters >= `--min-cluster-size`), `misplaced_file` (cross-package envy ratio > `--envy-ratio` with >= 3 internal refs), and `thin_wrapper` (files/packages that only forward calls to one internal package).
+- Flags `split_candidate` (disconnected intra-package symbol clusters >= `--min-cluster-size`), `misplaced_file` (cross-package envy ratio > `--envy-ratio` with >= 3 internal refs; adapter subpackages `<parent>/{http,postgres,gcs,grpc,cli,worker}` referencing their direct `<parent>` feature package are excluded as expected boundary refs), and `thin_wrapper` (files/packages that only forward calls to one internal package).
 - Renders deterministic Markdown wrapped in `<!-- go-hygiene:map:start -->` ... `<!-- go-hygiene:map:end -->`, including a Mermaid `flowchart LR` graph when directed edges `<= 40`.
 
 ## Optional Embeddings (`--embed-url`)

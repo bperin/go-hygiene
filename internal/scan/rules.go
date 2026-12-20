@@ -13,6 +13,7 @@ import (
 type fileContext struct {
 	rel         string
 	kind        string
+	modPath     string
 	inConfig    bool
 	inConsts    bool
 	inCmd       bool
@@ -32,7 +33,9 @@ func evaluateFile(ctx fileContext) []Finding {
 	var findings []Finding
 
 	findings = append(findings, checkMockgenComments(ctx)...)
+	findings = append(findings, checkFeatureImportsInfra(ctx)...)
 	findings = append(findings, checkTopLevelDecls(ctx)...)
+	astAlias := goASTAlias(ctx.file)
 
 	ast.Inspect(ctx.file, func(n ast.Node) bool {
 		if n == nil {
@@ -45,6 +48,9 @@ func evaluateFile(ctx fileContext) []Finding {
 			findings = append(findings, f)
 		}
 		if f, ok := checkSwallowedError(ctx, n, swallowed); ok {
+			findings = append(findings, f)
+		}
+		if f, ok := checkConcreteTypeSwitch(ctx, n, astAlias); ok {
 			findings = append(findings, f)
 		}
 		return true
@@ -80,6 +86,7 @@ func checkTopLevelDecls(ctx fileContext) []Finding {
 		case *ast.GenDecl:
 			out = append(out, checkHiddenConst(ctx, d)...)
 			out = append(out, checkTypeAliasShims(ctx, d)...)
+			out = append(out, checkSOLIDTypeDecls(ctx, d)...)
 		case *ast.FuncDecl:
 			if f, ok := checkInitFunc(ctx, d); ok {
 				out = append(out, f)

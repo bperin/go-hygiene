@@ -122,10 +122,10 @@ func helper(d interface{ Exec(string) }) {
 	assertCount(constants.RuleDDDLayerDir, 1, 0)
 	assertCount(constants.RuleRawSQL, 2, 2) // call + string literal in both bad.go and bad_test.go
 
-	if got := len(res.BlockingFindings(false)); got != 7 {
-		t.Errorf("blocking (failTestSQL=false) = %d, want 7; got %+v", got, res.BlockingFindings(false))
+	if got := len(res.BlockingFindings(false, false)); got != 7 {
+		t.Errorf("blocking (failTestSQL=false) = %d, want 7; got %+v", got, res.BlockingFindings(false, false))
 	}
-	if got := len(res.BlockingFindings(true)); got != 9 {
+	if got := len(res.BlockingFindings(true, false)); got != 9 {
 		t.Errorf("blocking (failTestSQL=true) = %d, want 9", got)
 	}
 }
@@ -219,12 +219,12 @@ func main() {
 	assertCount(constants.RuleCtxBackground, 0, 0)
 
 	// Blocking (failTestSQL=false): 2 env_outside_config + 2 prod raw_sql = 4.
-	if got := len(res.BlockingFindings(false)); got != 4 {
-		t.Errorf("blocking (failTestSQL=false) = %d, want 4; got %+v", got, res.BlockingFindings(false))
+	if got := len(res.BlockingFindings(false, false)); got != 4 {
+		t.Errorf("blocking (failTestSQL=false) = %d, want 4; got %+v", got, res.BlockingFindings(false, false))
 	}
 	// Blocking (failTestSQL=true): + 2 test raw_sql = 6.
-	if got := len(res.BlockingFindings(true)); got != 6 {
-		t.Errorf("blocking (failTestSQL=true) = %d, want 6; got %+v", got, res.BlockingFindings(true))
+	if got := len(res.BlockingFindings(true, false)); got != 6 {
+		t.Errorf("blocking (failTestSQL=true) = %d, want 6; got %+v", got, res.BlockingFindings(true, false))
 	}
 }
 
@@ -284,7 +284,7 @@ type testBuf = int
 	assertCount(constants.RuleTypeAliasShim, 2, 0)
 	assertCount(constants.RuleHiddenConst, 1, 0)
 
-	blocking := res.BlockingFindings(false)
+	blocking := res.BlockingFindings(false, false)
 	if len(blocking) != 3 {
 		t.Errorf("blocking = %d, want 3; got %+v", len(blocking), blocking)
 	}
@@ -328,7 +328,7 @@ var DefaultPrompt = "allowed"
 	if got.Prod != 2 || got.Test != 0 {
 		t.Errorf("rule hidden_const: got (prod=%d, test=%d), want (prod=2, test=0); findings=%+v", got.Prod, got.Test, res.Findings)
 	}
-	blocking := res.BlockingFindings(false)
+	blocking := res.BlockingFindings(false, false)
 	if len(blocking) != 2 {
 		t.Errorf("blocking = %d, want 2; got %+v", len(blocking), blocking)
 	}

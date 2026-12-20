@@ -161,3 +161,47 @@ func TestRunMapAndDuplicatesRejectUnreachableEmbedURL(t *testing.T) {
 		t.Fatalf("run(duplicates bad embed) = %d, want 2", code)
 	}
 }
+
+func TestRunCheckFailSOLIDFlag(t *testing.T) {
+	dir := t.TempDir()
+	writeMainTestFile(t, dir, "internal/svc/svc.go", `package svc
+type Big interface {
+	A()
+	B()
+	C()
+	D()
+	E()
+	F()
+}
+`)
+	if code := run([]string{"check", dir}); code != 0 {
+		t.Fatalf("run(check default warning-first) = %d, want 0", code)
+	}
+	if code := run([]string{"check", "--fail-solid", dir}); code != 1 {
+		t.Fatalf("run(check --fail-solid) = %d, want 1", code)
+	}
+
+	switchDir := t.TempDir()
+	writeMainTestFile(t, switchDir, "internal/sw/sw.go", `package sw
+type A struct{}
+type B struct{}
+type C struct{}
+type D struct{}
+func Run(v any) int {
+	switch v.(type) {
+	case *A:
+		return 1
+	case *B:
+		return 2
+	case *C:
+		return 3
+	case *D:
+		return 4
+	}
+	return 0
+}
+`)
+	if code := run([]string{"check", "--fail-solid", switchDir}); code != 0 {
+		t.Fatalf("run(check --fail-solid concrete_type_switch advisory) = %d, want 0", code)
+	}
+}
