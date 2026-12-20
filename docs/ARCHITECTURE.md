@@ -6,22 +6,28 @@
 
 ```
 cmd/go-hygiene
-   ├── internal/config
+   ├── internal/config      ── internal/constants
    ├── internal/constants
+   ├── internal/cache
+   ├── internal/embed       ── internal/cache, internal/constants
+   ├── internal/archmap     ── internal/constants, internal/embed
    ├── internal/scan        ── internal/constants
-   ├── internal/duplicates  ── internal/constants
-   ├── internal/jev         ── internal/constants, internal/scan, internal/duplicates
-   └── internal/report      ── internal/scan, internal/duplicates, internal/jev
+   ├── internal/duplicates  ── internal/constants, internal/embed
+   ├── internal/jev         ── internal/cache, internal/constants, internal/duplicates, internal/scan
+   └── internal/report      ── internal/archmap, internal/duplicates, internal/jev, internal/scan
 ```
 
 ## Package ownership
 
 | Package | Owner |
 | --- | --- |
-| `cmd/go-hygiene` | Thin CLI composition root: flag parsing, command dispatch (`check`, `duplicates`, `audit`, `version`), exit codes. |
-| `internal/config` | Sole owner of environment-variable reads (`TYPESAFE_API_KEY`) and optional `.env` file loading. |
-| `internal/constants` | Shared compile-time rule IDs, skipped directories/suffixes, similarity thresholds, and Jev endpoint/model constants. |
+| `cmd/go-hygiene` | Thin CLI composition root: flag parsing, command dispatch (`check`, `duplicates`, `audit`, `map`, `version`), exit codes. |
+| `internal/config` | Sole owner of environment-variable reads (`TYPESAFE_API_KEY`, `EMBED_API_KEY`, `OPENAI_API_KEY`) and optional `.env` file loading. |
+| `internal/constants` | Shared compile-time rule IDs, skipped directories/suffixes, similarity thresholds, archmap defaults/markers, embedding defaults, and Jev endpoint/model constants. |
+| `internal/cache` | Shared SHA-256 disk cache helper (`0o700`/`0o600` perms) used by `internal/jev` and `internal/embed`. |
+| `internal/embed` | Optional, LLM-agnostic OpenAI-compatible `/v1/embeddings` HTTP client, bounded response reader, SHA-256 cache, cosine similarity, and centroid helpers. |
+| `internal/archmap` | Package dependency inventory, intra-package symbol clusters (`split_candidate`), feature envy (`misplaced_file`), thin wrappers (`thin_wrapper`), identifier TF-IDF vectors, optional embedding centroid notes, and deterministic marker-wrapped Markdown output with `--check` drift detection. |
 | `internal/scan` | Repository walker and `go/ast` hygiene rule evaluator (`prod`, `test`, `mock`). |
-| `internal/duplicates` | Normalized Go AST token-shingle duplicate finder (`exact_clone`, `structural_overlap`). |
+| `internal/duplicates` | Normalized Go AST token-shingle duplicate finder preserving `CALL:` / `TYPE:` / `SEL:` symbols while anonymizing locals (`exact_clone`, `structural_overlap`), plus optional embedding similarity. |
 | `internal/jev` | Optional TypeSafe System One (`/v1/systemone`) HTTP client, batching, SHA-256 temp cache, and truth-table verdicts. |
-| `internal/report` | Terminal table and JSON output formatting. |
+| `internal/report` | Terminal text, Markdown map, and JSON output formatting. |

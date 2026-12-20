@@ -1,5 +1,5 @@
 // Package constants owns shared compile-time rule IDs, default thresholds,
-// skipped paths, and TypeSafe Jev API defaults.
+// skipped paths, archmap defaults, embedding defaults, and TypeSafe Jev API defaults.
 package constants
 
 import (
@@ -18,6 +18,17 @@ const (
 	ShingleSize          = 5
 	MinShingles          = 3
 	MaxDuplicatePairs    = 50
+
+	DefaultMinClusterSize = 2
+	DefaultEnvyRatio      = 0.5
+	DefaultMinEnvyRefs    = 3
+	DefaultMaxMermaidEdge = 40
+	DefaultTopTerms       = 5
+	MapMarkerStart        = "<!-- go-hygiene:map:start -->"
+	MapMarkerEnd          = "<!-- go-hygiene:map:end -->"
+	AnomalySplitCandidate = "split_candidate"
+	AnomalyMisplacedFile  = "misplaced_file"
+	AnomalyThinWrapper    = "thin_wrapper"
 
 	RuleRawSQL           = "raw_sql"
 	RuleEnvOutsideConfig = "env_outside_config"
@@ -49,7 +60,16 @@ const (
 	JevKeepMax         = 0.30
 	JevExcerptLimit    = 1200
 
+	EmbedPath             = "/v1/embeddings"
+	EmbedCacheDirName     = "go-hygiene-embed-cache"
+	EmbedTimeout          = 30 * time.Second
+	EmbedMaxResponseBytes = 8 * 1024 * 1024
+	EmbedExcerptLimit     = 2000
+	EmbedErrorSnippetLen  = 300
+
 	EnvTypeSafeAPIKey = "TYPESAFE_API_KEY"
+	EnvEmbedAPIKey    = "EMBED_API_KEY"
+	EnvOpenAIAPIKey   = "OPENAI_API_KEY"
 )
 
 // SkipDirs lists directory names ignored during repository traversal.

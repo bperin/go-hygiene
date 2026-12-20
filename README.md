@@ -42,8 +42,9 @@ Download archives for `darwin/{arm64,amd64}`, `linux/{amd64,arm64}`, and `window
 | Command | Network | Purpose |
 | --- | --- | --- |
 | `go-hygiene check [flags] [dir]` | None | Fast CI gate. Fails (exit `1`) on blocking production violations and exact AST clones. |
-| `go-hygiene duplicates [flags] [dir]` | Optional (`--jev`) | Finds cross-file AST clones (`exact_clone`) and structural overlaps (`structural_overlap`). |
-| `go-hygiene audit [flags] [dir]` | Optional (`--jev`) | Runs full hygiene scan + duplicate finder + optional Jev semantic triage. |
+| `go-hygiene duplicates [flags] [dir]` | Optional (`--jev`, `--embed-url`) | Finds cross-file AST clones (`exact_clone`) and structural overlaps (`structural_overlap`). |
+| `go-hygiene audit [flags] [dir]` | Optional (`--jev`, `--embed-url`) | Runs full hygiene scan + duplicate finder + optional Jev semantic triage and embedding similarity. |
+| `go-hygiene map [flags] [dir]` | Optional (`--embed-url`) | Emits deterministic architecture map Markdown (package table, Mermaid import graph when <= 40 edges, cohesion/envy/wrapper anomalies, TF-IDF terms). Use `--check <md>` to verify marker-wrapped output in CI (exit `1` on drift or missing markers). |
 | `go-hygiene version` | None | Prints version, commit, and build date. |
 
 ### Common flags
@@ -59,8 +60,13 @@ Download archives for `darwin/{arm64,amd64}`, `linux/{amd64,arm64}`, and `window
 - `--include-tests` — include `*_test.go` in duplicate scanning.
 - `--fail-test-sql` — fail `check` on raw SQL inside test files as well as production code.
 - `--json` — emit machine-readable JSON.
+- `--check <md>` — verify `<!-- go-hygiene:map:start -->` ... `<!-- go-hygiene:map:end -->` in `<md>` matches generated `map` output verbatim.
+- `--min-cluster-size 2` — minimum disconnected symbol cluster size for `split_candidate` anomalies in `map`.
+- `--envy-ratio 0.5` — cross-package internal reference ratio threshold (minimum 3 refs) for `misplaced_file` anomalies in `map`.
+- `--embed-url <url>` — optional OpenAI-compatible `/v1/embeddings` base URL for LLM-agnostic similarity / centroid notes on `map`, `duplicates`, and `audit`. Zero network calls when unset.
+- `--embed-model <model>` — optional model name passed to `--embed-url` (omitted when empty).
 - `--jev` — run optional TypeSafe Jev semantic triage (requires `TYPESAFE_API_KEY` or `--env-file`).
-- `--env-file <path>` — read `TYPESAFE_API_KEY` from a `.env` file if unset in the environment. Never printed or cached.
+- `--env-file <path>` — read `TYPESAFE_API_KEY` / `EMBED_API_KEY` / `OPENAI_API_KEY` from a `.env` file if unset in the environment. Never printed or cached.
 
 ## AST Rules
 
@@ -78,7 +84,24 @@ Download archives for `darwin/{arm64,amd64}`, `linux/{amd64,arm64}`, and `window
 | `swallowed_error` | Warning | `_ = x.Close/Rollback/Exec/Shutdown/Flush(...)` in non-test files. |
 | `oversized_file` | Warning | Non-generated files exceeding `--max-loc` lines. |
 
-Exact cross-file AST clones (`similarity >= 0.85`) in production code also block `go-hygiene check`.
+Exact cross-file AST clones (`similarity >= 0.85`) in production code also block `go-hygiene check`. Duplicate normalization preserves `CALL:<name>`, `TYPE:<name>`, and `SEL:<name>` symbols while anonymizing local variable names as `ID`, keeping short cloned helpers accurate even at `--min-dup-lines 4` without flooding `structural_overlap` on HTTP handler boilerplate.
+
+## Architecture Map (`go-hygiene map`)
+
+```sh
+go-hygiene map .
+go-hygiene map --check docs/ARCHITECTURE.md .
+go-hygiene map --json --min-cluster-size 2 --envy-ratio 0.5 .
+```
+
+- Parses `go.mod` and non-test, non-generated `.go` files (reusing built-in skip rules and `--skip-dir`).
+- Reports package inventory (files, prod LOC, exported types/funcs, internal imports, fan-in/fan-out) and pure-Go camelCase/snake_case identifier TF-IDF top terms.
+- Flags `split_candidate` (disconnected intra-package symbol clusters >= `--min-cluster-size`), `misplaced_file` (cross-package envy ratio > `--envy-ratio` with >= 3 internal refs), and `thin_wrapper` (files/packages that only forward calls to one internal package).
+- Renders deterministic Markdown wrapped in `<!-- go-hygiene:map:start -->` ... `<!-- go-hygiene:map:end -->`, including a Mermaid `flowchart LR` graph when directed edges `<= 40`.
+
+## Optional Embeddings (`--embed-url`)
+
+Any OpenAI-compatible `/v1/embeddings` server (local Ollama/vLLM/llama.cpp or hosted) can be passed via `--embed-url` (and optional `--embed-model`, `EMBED_API_KEY` / `OPENAI_API_KEY` via env or `--env-file`). Responses are SHA-256 cached in the OS temp directory (`go-hygiene-embed-cache`). No network calls occur when `--embed-url` is unset.
 
 ## GitHub Actions Snippet
 

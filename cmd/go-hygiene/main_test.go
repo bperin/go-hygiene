@@ -1,10 +1,15 @@
 package main
 
 import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
 	"testing"
+
+	"github.com/bperin/go-hygiene/internal/archmap"
 )
 
 func writeMainTestFile(t *testing.T, root, rel, content string) {
@@ -90,5 +95,69 @@ func Bad() string { return os.Getenv("BLOCK_ME") }
 `)
 	if code := run(cleanArgs); code != 1 {
 		t.Fatalf("run(with prod env_outside_config) exit code = %d, want 1", code)
+	}
+}
+
+func TestRunMapAndCheckModes(t *testing.T) {
+	dir := t.TempDir()
+	writeMainTestFile(t, dir, "go.mod", "module example.com/sample\n\ngo 1.24\n")
+	writeMainTestFile(t, dir, "internal/core/core.go", `package core
+func Answer() int { return 42 }
+`)
+	writeMainTestFile(t, dir, "cmd/sample/main.go", `package main
+import "example.com/sample/internal/core"
+func main() { _ = core.Answer() }
+`)
+
+	rep, err := archmap.Analyze(dir, archmap.Options{})
+	if err != nil {
+		t.Fatalf("archmap.Analyze: %v", err)
+	}
+	docPath := filepath.Join(dir, "ARCHITECTURE.md")
+	writeMainTestFile(t, dir, "ARCHITECTURE.md", "# Arch\n\n"+archmap.RenderMarkdown(rep)+"\n")
+
+	if code := run([]string{"map", "--check", docPath, dir}); code != 0 {
+		t.Fatalf("run(map --check match) = %d, want 0", code)
+	}
+	writeMainTestFile(t, dir, "ARCHITECTURE.md", "# Arch\n\n<!-- go-hygiene:map:start -->\nstale\n<!-- go-hygiene:map:end -->\n")
+	if code := run([]string{"map", "--check", docPath, dir}); code != 1 {
+		t.Fatalf("run(map --check drift) = %d, want 1", code)
+	}
+	writeMainTestFile(t, dir, "ARCHITECTURE.md", "# Arch without markers\n")
+	if code := run([]string{"map", "--check", docPath, dir}); code != 1 {
+		t.Fatalf("run(map --check missing) = %d, want 1", code)
+	}
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"data": []map[string]any{
+				{"index": 0, "embedding": []float64{1, 0}},
+				{"index": 1, "embedding": []float64{0, 1}},
+			},
+		})
+	}))
+	defer srv.Close()
+
+	if code := run([]string{"map", "--json", "--embed-url", srv.URL, "--embed-model", "test-embed", dir}); code != 0 {
+		t.Fatalf("run(map --json --embed-url) = %d, want 0", code)
+	}
+}
+
+func TestRunMapAndDuplicatesRejectUnreachableEmbedURL(t *testing.T) {
+	dir := t.TempDir()
+	writeMainTestFile(t, dir, "go.mod", "module example.com/sample\n\ngo 1.24\n")
+	writeMainTestFile(t, dir, "a/a.go", "package a\nfunc Clamp(v, m int) int {\n\tif v > m {\n\t\treturn m\n\t}\n\treturn v\n}\n")
+	writeMainTestFile(t, dir, "b/b.go", "package b\nfunc Bound(x, l int) int {\n\tif x > l {\n\t\treturn l\n\t}\n\treturn x\n}\n")
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "down", http.StatusBadGateway)
+	}))
+	defer srv.Close()
+
+	if code := run([]string{"map", "--embed-url", srv.URL, dir}); code != 2 {
+		t.Fatalf("run(map bad embed) = %d, want 2", code)
+	}
+	if code := run([]string{"duplicates", "--min-dup-lines", "4", "--embed-url", srv.URL, dir}); code != 2 {
+		t.Fatalf("run(duplicates bad embed) = %d, want 2", code)
 	}
 }

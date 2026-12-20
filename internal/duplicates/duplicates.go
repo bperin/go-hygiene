@@ -35,15 +35,17 @@ type FuncRef struct {
 
 // Pair represents two functions with overlapping normalized AST structure.
 type Pair struct {
-	Class      string  `json:"class"`
-	Similarity float64 `json:"similarity"`
-	A          FuncRef `json:"a"`
-	B          FuncRef `json:"b"`
+	Class           string   `json:"class"`
+	Similarity      float64  `json:"similarity"`
+	EmbedSimilarity *float64 `json:"embed_similarity,omitempty"`
+	A               FuncRef  `json:"a"`
+	B               FuncRef  `json:"b"`
 }
 
 type funcProfile struct {
 	ref      FuncRef
 	shingles map[uint64]struct{}
+	symbols  map[string]struct{}
 }
 
 // Find scans repo and returns cross-file duplicate and overlapping function pairs.
@@ -170,7 +172,8 @@ func extractFileProfiles(repo, path string, fset *token.FileSet, minLines int) (
 		if lines < minLines {
 			continue
 		}
-		shingles := buildShingles(normalizeBody(fn.Body))
+		tokens := normalizeBody(fn.Body)
+		shingles := buildShingles(tokens)
 		if len(shingles) < constants.MinShingles {
 			continue
 		}
@@ -183,6 +186,7 @@ func extractFileProfiles(repo, path string, fset *token.FileSet, minLines int) (
 				Lines:     lines,
 			},
 			shingles: shingles,
+			symbols:  extractSymbols(tokens),
 		})
 	}
 	return out, nil
@@ -204,22 +208,88 @@ func funcDisplayName(fn *ast.FuncDecl) string {
 }
 
 func normalizeBody(body *ast.BlockStmt) []string {
+	marks := collectNodeMarks(body)
 	var tokens []string
 	ast.Inspect(body, func(n ast.Node) bool {
 		if n == nil {
 			return false
 		}
-		tokens = appendNodeToken(tokens, n)
+		tokens = appendNodeToken(tokens, n, marks)
 		return true
 	})
 	return tokens
 }
 
-func appendNodeToken(tokens []string, n ast.Node) []string {
+type nodeMarks struct {
+	types     map[ast.Node]bool
+	skipIdent map[*ast.Ident]bool
+	skipSel   map[*ast.SelectorExpr]bool
+}
+
+func collectNodeMarks(body *ast.BlockStmt) nodeMarks {
+	m := nodeMarks{
+		types:     make(map[ast.Node]bool),
+		skipIdent: make(map[*ast.Ident]bool),
+		skipSel:   make(map[*ast.SelectorExpr]bool),
+	}
+	ast.Inspect(body, func(n ast.Node) bool {
+		switch x := n.(type) {
+		case *ast.CallExpr:
+			markCallFun(x.Fun, m.skipIdent, m.skipSel)
+		case *ast.SelectorExpr:
+			m.skipIdent[x.Sel] = true
+		case *ast.ValueSpec:
+			markTypeExpr(x.Type, m.types, m.skipIdent)
+		case *ast.CompositeLit:
+			markTypeExpr(x.Type, m.types, m.skipIdent)
+		case *ast.TypeAssertExpr:
+			markTypeExpr(x.Type, m.types, m.skipIdent)
+		}
+		return true
+	})
+	return m
+}
+
+func markCallFun(fun ast.Expr, skipIdent map[*ast.Ident]bool, skipSel map[*ast.SelectorExpr]bool) {
+	switch f := fun.(type) {
+	case *ast.Ident:
+		skipIdent[f] = true
+	case *ast.SelectorExpr:
+		skipSel[f] = true
+	}
+}
+
+func markTypeExpr(expr ast.Expr, types map[ast.Node]bool, skip map[*ast.Ident]bool) {
+	if expr == nil {
+		return
+	}
+	switch t := expr.(type) {
+	case *ast.Ident:
+		types[t] = true
+		skip[t] = true
+	case *ast.SelectorExpr:
+		types[t] = true
+		skip[t.Sel] = true
+		if id, ok := t.X.(*ast.Ident); ok {
+			skip[id] = true
+		}
+	case *ast.StarExpr:
+		markTypeExpr(t.X, types, skip)
+	case *ast.ArrayType:
+		markTypeExpr(t.Elt, types, skip)
+	case *ast.MapType:
+		markTypeExpr(t.Key, types, skip)
+		markTypeExpr(t.Value, types, skip)
+	case *ast.ChanType:
+		markTypeExpr(t.Value, types, skip)
+	}
+}
+
+func appendNodeToken(tokens []string, n ast.Node, marks nodeMarks) []string {
 	if tok, ok := controlToken(n); ok {
 		return append(tokens, tok)
 	}
-	if tok, ok := exprToken(n); ok {
+	if tok, ok := exprToken(n, marks); ok {
 		return append(tokens, tok)
 	}
 	return tokens
@@ -243,7 +313,7 @@ func controlToken(n ast.Node) (string, bool) {
 	return "", false
 }
 
-func exprToken(n ast.Node) (string, bool) {
+func exprToken(n ast.Node, marks nodeMarks) (string, bool) {
 	switch x := n.(type) {
 	case *ast.AssignStmt:
 		return "ASSIGN:" + x.Tok.String(), true
@@ -252,15 +322,45 @@ func exprToken(n ast.Node) (string, bool) {
 	case *ast.UnaryExpr:
 		return "UN:" + x.Op.String(), true
 	case *ast.CallExpr:
-		return "CALL", true
+		return callToken(x.Fun), true
 	case *ast.SelectorExpr:
-		return "SEL:" + x.Sel.Name, true
+		return selectorToken(x, marks)
 	case *ast.Ident:
-		return "ID", true
+		return identToken(x, marks)
 	case *ast.BasicLit:
 		return "LIT:" + x.Kind.String(), true
 	}
 	return "", false
+}
+
+func selectorToken(x *ast.SelectorExpr, marks nodeMarks) (string, bool) {
+	if marks.types[x] {
+		return "TYPE:." + x.Sel.Name, true
+	}
+	if marks.skipSel[x] {
+		return "", false
+	}
+	return "SEL:" + x.Sel.Name, true
+}
+
+func identToken(x *ast.Ident, marks nodeMarks) (string, bool) {
+	if marks.types[x] {
+		return "TYPE:" + x.Name, true
+	}
+	if marks.skipIdent[x] {
+		return "", false
+	}
+	return "ID", true
+}
+
+func callToken(fun ast.Expr) string {
+	switch f := fun.(type) {
+	case *ast.Ident:
+		return "CALL:" + f.Name
+	case *ast.SelectorExpr:
+		return "CALL:." + f.Sel.Name
+	}
+	return "CALL"
 }
 
 func buildShingles(tokens []string) map[uint64]struct{} {
@@ -280,6 +380,16 @@ func buildShingles(tokens []string) map[uint64]struct{} {
 	return set
 }
 
+func extractSymbols(tokens []string) map[string]struct{} {
+	syms := make(map[string]struct{})
+	for _, tok := range tokens {
+		if strings.HasPrefix(tok, "CALL:") || strings.HasPrefix(tok, "TYPE:") || strings.HasPrefix(tok, "SEL:") {
+			syms[tok] = struct{}{}
+		}
+	}
+	return syms
+}
+
 func compareProfiles(profiles []funcProfile, minSim float64) []Pair {
 	var pairs []Pair
 	for i := 0; i < len(profiles); i++ {
@@ -288,7 +398,7 @@ func compareProfiles(profiles []funcProfile, minSim float64) []Pair {
 			if a.ref.Path == b.ref.Path {
 				continue
 			}
-			sim := jaccard(a.shingles, b.shingles)
+			sim := combinedSimilarity(a, b)
 			if sim < minSim {
 				continue
 			}
@@ -316,7 +426,15 @@ func compareProfiles(profiles []funcProfile, minSim float64) []Pair {
 	return pairs
 }
 
-func jaccard(a, b map[uint64]struct{}) float64 {
+func combinedSimilarity(a, b funcProfile) float64 {
+	shingleSim := jaccard(a.shingles, b.shingles)
+	if len(a.symbols) == 0 && len(b.symbols) == 0 {
+		return shingleSim
+	}
+	return shingleSim * jaccard(a.symbols, b.symbols)
+}
+
+func jaccard[T comparable](a, b map[T]struct{}) float64 {
 	if len(a) == 0 || len(b) == 0 {
 		return 0
 	}

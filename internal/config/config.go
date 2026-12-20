@@ -26,30 +26,50 @@ type Options struct {
 	JSONOutput      bool
 	UseJev          bool
 	EnvFile         string
+	CheckPath       string
+	MinClusterSize  int
+	EnvyRatio       float64
+	EmbedURL        string
+	EmbedModel      string
 }
 
 // Default returns baseline command options derived from package constants.
 func Default() Options {
 	return Options{
-		TargetDir:     ".",
-		ConfigDir:     constants.DefaultConfigDir,
-		ConstantsDir:  constants.DefaultConstantsDir,
-		MaxLOC:        constants.DefaultMaxLOC,
-		MinDupLines:   constants.DefaultMinDupLines,
-		MinSimilarity: constants.DefaultMinSimilarity,
+		TargetDir:      ".",
+		ConfigDir:      constants.DefaultConfigDir,
+		ConstantsDir:   constants.DefaultConstantsDir,
+		MaxLOC:         constants.DefaultMaxLOC,
+		MinDupLines:    constants.DefaultMinDupLines,
+		MinSimilarity:  constants.DefaultMinSimilarity,
+		MinClusterSize: constants.DefaultMinClusterSize,
+		EnvyRatio:      constants.DefaultEnvyRatio,
 	}
 }
 
 // TypeSafeAPIKey returns TYPESAFE_API_KEY from the process environment, falling
 // back to envFile when provided. The key is never logged or persisted.
 func TypeSafeAPIKey(envFile string) string {
-	if val := strings.TrimSpace(os.Getenv(constants.EnvTypeSafeAPIKey)); val != "" {
+	return readEnvOrFile(envFile, constants.EnvTypeSafeAPIKey)
+}
+
+// EmbedAPIKey returns EMBED_API_KEY (falling back to OPENAI_API_KEY) from the
+// process environment or envFile. The key is never logged or persisted.
+func EmbedAPIKey(envFile string) string {
+	if val := readEnvOrFile(envFile, constants.EnvEmbedAPIKey); val != "" {
+		return val
+	}
+	return readEnvOrFile(envFile, constants.EnvOpenAIAPIKey)
+}
+
+func readEnvOrFile(envFile, key string) string {
+	if val := strings.TrimSpace(os.Getenv(key)); val != "" {
 		return val
 	}
 	if envFile == "" {
 		return ""
 	}
-	return readKeyFromEnvFile(envFile, constants.EnvTypeSafeAPIKey)
+	return readKeyFromEnvFile(envFile, key)
 }
 
 func readKeyFromEnvFile(path, key string) string {

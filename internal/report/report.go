@@ -7,18 +7,20 @@ import (
 	"io"
 	"sort"
 
+	"github.com/bperin/go-hygiene/internal/archmap"
 	"github.com/bperin/go-hygiene/internal/duplicates"
 	"github.com/bperin/go-hygiene/internal/jev"
 	"github.com/bperin/go-hygiene/internal/scan"
 )
 
-// Bundle combines static hygiene, duplicate, and optional Jev results.
+// Bundle combines static hygiene, duplicate, architecture map, and optional Jev results.
 type Bundle struct {
 	Scan              *scan.Result           `json:"scan,omitempty"`
 	Blocking          []scan.Finding         `json:"blocking,omitempty"`
 	Duplicates        []duplicates.Pair      `json:"duplicates,omitempty"`
 	HygieneVerdicts   []jev.HygieneVerdict   `json:"hygiene_verdicts,omitempty"`
 	DuplicateVerdicts []jev.DuplicateVerdict `json:"duplicate_verdicts,omitempty"`
+	Map               *archmap.Report        `json:"map,omitempty"`
 }
 
 // WriteJSON emits b as formatted JSON to w.
@@ -48,6 +50,9 @@ func WriteText(w io.Writer, b Bundle) {
 	if len(b.DuplicateVerdicts) > 0 {
 		writeDuplicateVerdicts(w, b.DuplicateVerdicts)
 	}
+	if b.Map != nil {
+		fmt.Fprintln(w, archmap.RenderMarkdown(*b.Map))
+	}
 }
 
 func writeScan(w io.Writer, res scan.Result) {
@@ -71,8 +76,12 @@ func writeScan(w io.Writer, res scan.Result) {
 func writeDuplicates(w io.Writer, pairs []duplicates.Pair) {
 	fmt.Fprintf(w, "\nDuplicate candidates (%d):\n", len(pairs))
 	for _, p := range pairs {
-		fmt.Fprintf(w, "  %-18s %.2f  %s:%d (%s)  <->  %s:%d (%s)\n",
-			p.Class, p.Similarity, p.A.Path, p.A.StartLine, p.A.Name, p.B.Path, p.B.StartLine, p.B.Name)
+		embedNote := ""
+		if p.EmbedSimilarity != nil {
+			embedNote = fmt.Sprintf(" embed=%.2f", *p.EmbedSimilarity)
+		}
+		fmt.Fprintf(w, "  %-18s %.2f%s  %s:%d (%s)  <->  %s:%d (%s)\n",
+			p.Class, p.Similarity, embedNote, p.A.Path, p.A.StartLine, p.A.Name, p.B.Path, p.B.StartLine, p.B.Name)
 	}
 }
 

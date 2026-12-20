@@ -5,8 +5,6 @@ package jev
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -15,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/bperin/go-hygiene/internal/cache"
 	"github.com/bperin/go-hygiene/internal/constants"
 )
 
@@ -113,8 +112,7 @@ func (c *Client) Ask(ctx context.Context, req Request) (Response, bool, error) {
 	if len(payload) > constants.JevMaxRequestBytes {
 		return Response{}, false, fmt.Errorf("jev: request size %d exceeds %d bytes", len(payload), constants.JevMaxRequestBytes)
 	}
-	sum := sha256.Sum256(payload)
-	hash := hex.EncodeToString(sum[:])
+	hash := cache.Hash(payload)
 
 	if cached, ok := c.readCache(hash); ok {
 		return cached, true, nil
@@ -126,7 +124,7 @@ func (c *Client) Ask(ctx context.Context, req Request) (Response, bool, error) {
 	if err != nil {
 		return Response{}, false, err
 	}
-	c.writeCache(hash, raw)
+	_ = cache.Write(c.cacheDir, hash, raw)
 	return resp, false, nil
 }
 
@@ -163,8 +161,8 @@ func (c *Client) doHTTP(ctx context.Context, payload []byte) (Response, []byte, 
 }
 
 func (c *Client) readCache(hash string) (Response, bool) {
-	data, err := os.ReadFile(filepath.Join(c.cacheDir, hash+".json"))
-	if err != nil {
+	data, ok := cache.Read(c.cacheDir, hash)
+	if !ok {
 		return Response{}, false
 	}
 	var decoded Response
@@ -172,11 +170,4 @@ func (c *Client) readCache(hash string) (Response, bool) {
 		return Response{}, false
 	}
 	return decoded, true
-}
-
-func (c *Client) writeCache(hash string, raw []byte) {
-	if err := os.MkdirAll(c.cacheDir, 0o700); err != nil {
-		return
-	}
-	_ = os.WriteFile(filepath.Join(c.cacheDir, hash+".json"), raw, 0o600)
 }

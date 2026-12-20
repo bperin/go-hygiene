@@ -9,8 +9,10 @@ import (
 	"os"
 	"strings"
 
+	"github.com/bperin/go-hygiene/internal/archmap"
 	"github.com/bperin/go-hygiene/internal/config"
 	"github.com/bperin/go-hygiene/internal/duplicates"
+	"github.com/bperin/go-hygiene/internal/embed"
 	"github.com/bperin/go-hygiene/internal/jev"
 	"github.com/bperin/go-hygiene/internal/report"
 	"github.com/bperin/go-hygiene/internal/scan"
@@ -48,6 +50,8 @@ func run(args []string) int {
 		return runDuplicates(opts)
 	case "audit":
 		return runAudit(opts)
+	case "map":
+		return runMap(opts)
 	default:
 		fmt.Fprintf(os.Stderr, "unknown command %q\n", cmd)
 		printUsage()
@@ -88,7 +92,12 @@ func parseFlags(cmd string, args []string) (config.Options, error) {
 	fs.BoolVar(&opts.FailTestSQL, "fail-test-sql", opts.FailTestSQL, "fail check on raw SQL in test files")
 	fs.BoolVar(&opts.JSONOutput, "json", opts.JSONOutput, "emit JSON output")
 	fs.BoolVar(&opts.UseJev, "jev", opts.UseJev, "run optional TypeSafe Jev semantic triage")
-	fs.StringVar(&opts.EnvFile, "env-file", opts.EnvFile, "optional .env file for TYPESAFE_API_KEY")
+	fs.StringVar(&opts.EnvFile, "env-file", opts.EnvFile, "optional .env file for TYPESAFE_API_KEY / EMBED_API_KEY")
+	fs.StringVar(&opts.CheckPath, "check", opts.CheckPath, "markdown file to verify against generated map markers")
+	fs.IntVar(&opts.MinClusterSize, "min-cluster-size", opts.MinClusterSize, "minimum symbol cluster size for split_candidate anomalies")
+	fs.Float64Var(&opts.EnvyRatio, "envy-ratio", opts.EnvyRatio, "cross-package reference ratio threshold for misplaced_file anomalies")
+	fs.StringVar(&opts.EmbedURL, "embed-url", opts.EmbedURL, "optional OpenAI-compatible embeddings base URL")
+	fs.StringVar(&opts.EmbedModel, "embed-model", opts.EmbedModel, "optional embeddings model name")
 	if err := fs.Parse(args); err != nil {
 		return opts, err
 	}
@@ -149,6 +158,10 @@ func runDuplicates(opts config.Options) int {
 		return 2
 	}
 	bundle := report.Bundle{Duplicates: pairs}
+	if err := attachDupEmbeddings(opts, pairs); err != nil {
+		fmt.Fprintf(os.Stderr, "embeddings failed: %v\n", err)
+		return 2
+	}
 	if opts.UseJev && len(pairs) > 0 {
 		client := jev.NewClient(jev.Options{APIKey: config.TypeSafeAPIKey(opts.EnvFile)})
 		verdicts, jerr := client.TriageDuplicates(context.Background(), opts.TargetDir, pairs)
@@ -186,6 +199,10 @@ func runAudit(opts config.Options) int {
 		return 2
 	}
 	bundle := report.Bundle{Scan: &res, Duplicates: pairs}
+	if err := attachDupEmbeddings(opts, pairs); err != nil {
+		fmt.Fprintf(os.Stderr, "embeddings failed: %v\n", err)
+		return 2
+	}
 	if opts.UseJev {
 		client := jev.NewClient(jev.Options{APIKey: config.TypeSafeAPIKey(opts.EnvFile)})
 		hv, herr := client.TriageHygiene(context.Background(), res)
@@ -205,6 +222,74 @@ func runAudit(opts config.Options) int {
 	return 0
 }
 
+func runMap(opts config.Options) int {
+	rep, err := archmap.Analyze(opts.TargetDir, archmap.Options{
+		SkipDirs:       opts.SkipDirs,
+		MinClusterSize: opts.MinClusterSize,
+		EnvyRatio:      opts.EnvyRatio,
+	})
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "map failed: %v\n", err)
+		return 2
+	}
+	if embClient, embErr := newEmbedClient(opts); embErr != nil {
+		fmt.Fprintf(os.Stderr, "embeddings init failed: %v\n", embErr)
+		return 2
+	} else if embClient != nil {
+		if aerr := archmap.AttachEmbeddings(context.Background(), embClient, &rep); aerr != nil {
+			fmt.Fprintf(os.Stderr, "embeddings failed: %v\n", aerr)
+			return 2
+		}
+	}
+	if opts.CheckPath != "" {
+		return checkMapFile(opts, rep)
+	}
+	emit(opts.JSONOutput, report.Bundle{Map: &rep})
+	return 0
+}
+
+func checkMapFile(opts config.Options, rep archmap.Report) int {
+	matched, msg, err := archmap.CheckMarkdown(opts.CheckPath, rep)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "map check failed: %v\n", err)
+		return 2
+	}
+	switch {
+	case opts.JSONOutput:
+		emit(true, report.Bundle{Map: &rep})
+	case matched:
+		fmt.Fprintln(os.Stdout, msg)
+	default:
+		fmt.Fprintln(os.Stderr, msg)
+	}
+	if !matched {
+		return 1
+	}
+	return 0
+}
+
+func newEmbedClient(opts config.Options) (*embed.Client, error) {
+	if strings.TrimSpace(opts.EmbedURL) == "" {
+		return nil, nil
+	}
+	return embed.NewClient(embed.Options{
+		BaseURL: opts.EmbedURL,
+		Model:   opts.EmbedModel,
+		APIKey:  config.EmbedAPIKey(opts.EnvFile),
+	})
+}
+
+func attachDupEmbeddings(opts config.Options, pairs []duplicates.Pair) error {
+	if len(pairs) == 0 {
+		return nil
+	}
+	client, err := newEmbedClient(opts)
+	if err != nil || client == nil {
+		return err
+	}
+	return duplicates.AttachEmbeddings(context.Background(), opts.TargetDir, client, pairs)
+}
+
 func emit(asJSON bool, b report.Bundle) {
 	if asJSON {
 		if err := report.WriteJSON(os.Stdout, b); err != nil {
@@ -216,5 +301,5 @@ func emit(asJSON bool, b report.Bundle) {
 }
 
 func printUsage() {
-	fmt.Fprintln(os.Stderr, "usage: go-hygiene <check|duplicates|audit|version> [flags] [dir]")
+	fmt.Fprintln(os.Stderr, "usage: go-hygiene <check|duplicates|audit|map|version> [flags] [dir]")
 }
