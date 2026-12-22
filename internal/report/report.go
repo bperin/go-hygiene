@@ -181,9 +181,13 @@ func writeDecisionsFunctions(w io.Writer, fns []decisions.FunctionVerdict) {
 	}
 	limit := min(len(fns), 30)
 	fmt.Fprintf(w, "\n## Hotspot Functions (`--deep`, %d of %d)\n\n", limit, len(fns))
-	fmt.Fprintln(w, "| File | Function | Lines | Action | Score |")
-	fmt.Fprintln(w, "| --- | --- | ---: | --- | ---: |")
+	fmt.Fprintln(w, "| File | Function | Lines | Action | Reason | Score |")
+	fmt.Fprintln(w, "| --- | --- | ---: | --- | --- | ---: |")
 	for _, fn := range fns[:limit] {
-		fmt.Fprintf(w, "| `%s:%d` | `%s` | %d | `%s` | %.2f |\n", fn.Path, fn.StartLine, fn.Name, fn.Lines, fn.Action, fn.Score)
+		reason := fn.Reason
+		if reason == "" {
+			reason = "none"
+		}
+		fmt.Fprintf(w, "| `%s:%d` | `%s` | %d | `%s` | `%s` | %.2f |\n", fn.Path, fn.StartLine, fn.Name, fn.Lines, fn.Action, reason, fn.Score)
 	}
 }

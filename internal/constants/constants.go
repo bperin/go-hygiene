@@ -83,7 +83,8 @@ const (
 	DecisionsDefaultMaxQuestions = 1000
 	DecisionsMaxPairs            = 120
 	DecisionsMaxHotspotFiles     = 18
-	DecisionsMaxSourceBytes      = 6000
+	DecisionsMaxDeepFunctions    = 220
+	DecisionsMaxSourceBytes      = 24000
 	DecisionsMaxRequestBytes     = 4 * 1024 * 1024
 	DecisionsMaxResponseBytes    = 8 * 1024 * 1024
 	DecisionsErrorSnippetLen     = 400
@@ -94,7 +95,6 @@ const (
 	DecisionsVertexGlobalHost    = "https://aiplatform.googleapis.com"
 	DecisionsBinaryByteThreshold = 4
 	DecisionsMinFnLines          = 8
-	DecisionsMaxFnPerFile        = 6
 	DecisionsJWTExpirySeconds    = 3600
 	DecisionsTokenSkewSeconds    = 60
 

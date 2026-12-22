@@ -70,6 +70,7 @@ type FunctionVerdict struct {
 	EndLine    int     `json:"end_line"`
 	Lines      int     `json:"lines"`
 	Action     string  `json:"action"`
+	Reason     string  `json:"reason,omitempty"`
 	Score      float64 `json:"score"`
 	Confidence float64 `json:"confidence"`
 }
@@ -92,12 +93,19 @@ type RepoReport struct {
 }
 
 type fileSnapshot struct {
-	path      string
-	kind      string
-	loc       int
-	rules     []string
-	ruleCount int
-	dupHits   int
+	path           string
+	kind           string
+	loc            int
+	rules          []string
+	ruleCount      int
+	dupHits        int
+	regexCount     int
+	concurrencyADK int
+}
+
+type hotspotSignal struct {
+	regexCount     int
+	concurrencyADK int
 }
 
 type hotspotFunc struct {
@@ -140,7 +148,7 @@ func (c *Client) AuditRepo(ctx context.Context, repo string, opts AuditOptions) 
 		pairs = pairs[:constants.DecisionsMaxPairs]
 	}
 
-	files := rankFileSnapshots(scanRes, pairs)
+	files := rankFileSnapshots(absRepo, scanRes, pairs, opts.IncludeTests)
 	pkgs := archRep.Packages
 	req, pkgSlice, fileSlice, pairSlice := buildBatch1Request(pkgs, files, pairs, maxQ)
 
@@ -164,7 +172,14 @@ func (c *Client) AuditRepo(ctx context.Context, repo string, opts AuditOptions) 
 	rep.Pairs = decodePairVerdicts(pairSlice, resp.Answers)
 
 	if opts.Deep {
-		if err := c.runDeepPass(ctx, absRepo, &rep); err != nil {
+		signals := make(map[string]hotspotSignal, len(files))
+		for _, f := range files {
+			signals[f.path] = hotspotSignal{
+				regexCount:     f.regexCount,
+				concurrencyADK: f.concurrencyADK,
+			}
+		}
+		if err := c.runDeepPass(ctx, absRepo, &rep, signals, opts.IncludeTests, maxQ); err != nil {
 			return rep, err
 		}
 	}
@@ -213,7 +228,11 @@ func (c *Client) TriageDuplicates(ctx context.Context, repo string, pairs []dupl
 	return decodePairVerdicts(pairs, resp.Answers), nil
 }
 
-func rankFileSnapshots(res scan.Result, pairs []duplicates.Pair) []fileSnapshot {
+func isTestFile(path, kind string) bool {
+	return kind == constants.KindTest || strings.HasSuffix(path, "_test.go")
+}
+
+func rankFileSnapshots(repo string, res scan.Result, pairs []duplicates.Pair, includeTests bool) []fileSnapshot {
 	dupCounts := map[string]int{}
 	for _, p := range pairs {
 		dupCounts[p.A.Path]++
@@ -221,33 +240,87 @@ func rankFileSnapshots(res scan.Result, pairs []duplicates.Pair) []fileSnapshot 
 	}
 	out := make([]fileSnapshot, 0, len(res.Files))
 	for _, f := range res.Files {
+		if !includeTests && isTestFile(f.Path, f.Kind) {
+			continue
+		}
 		ruleSet := map[string]bool{}
+		ruleRegex := 0
 		for _, h := range f.Findings {
 			ruleSet[h.Rule] = true
+			if h.Rule == constants.RuleCompiledRegex {
+				ruleRegex++
+			}
 		}
 		rules := make([]string, 0, len(ruleSet))
 		for r := range ruleSet {
 			rules = append(rules, r)
 		}
 		sort.Strings(rules)
+		srcRegex, concADK := countHotspotSignals(repo, f.Path)
+		regexCount := max(ruleRegex, srcRegex)
 		out = append(out, fileSnapshot{
-			path:      f.Path,
-			kind:      f.Kind,
-			loc:       f.LOC,
-			rules:     rules,
-			ruleCount: len(f.Findings),
-			dupHits:   dupCounts[f.Path],
+			path:           f.Path,
+			kind:           f.Kind,
+			loc:            f.LOC,
+			rules:          rules,
+			ruleCount:      len(f.Findings),
+			dupHits:        dupCounts[f.Path],
+			regexCount:     regexCount,
+			concurrencyADK: concADK,
 		})
 	}
 	sort.Slice(out, func(i, j int) bool {
-		si := out[i].loc + out[i].ruleCount*40 + out[i].dupHits*60
-		sj := out[j].loc + out[j].ruleCount*40 + out[j].dupHits*60
+		si := snapshotHotspotScore(out[i])
+		sj := snapshotHotspotScore(out[j])
 		if si != sj {
 			return si > sj
 		}
 		return out[i].path < out[j].path
 	})
 	return out
+}
+
+func snapshotHotspotScore(f fileSnapshot) int {
+	return f.loc + f.ruleCount*40 + f.dupHits*60 + f.regexCount*120 + f.concurrencyADK
+}
+
+func countHotspotSignals(repo, rel string) (regexCount, concurrencyADK int) {
+	if repo == "" {
+		return 0, 0
+	}
+	data, err := os.ReadFile(filepath.Join(repo, filepath.FromSlash(rel)))
+	if err != nil {
+		return 0, 0
+	}
+	src := string(data)
+	regexCount = strings.Count(src, "regexp.MustCompile") +
+		strings.Count(src, "regexp.Compile") +
+		strings.Count(src, "regexp.MatchString") +
+		strings.Count(src, "regexp.Match(")
+
+	concHits := strings.Count(src, "sync.Mutex") +
+		strings.Count(src, "sync.RWMutex") +
+		strings.Count(src, "sync.WaitGroup") +
+		strings.Count(src, "errgroup.") +
+		strings.Count(src, "go func(") +
+		strings.Count(src, "chan ")
+	if concHits > 10 {
+		concHits = 10
+	}
+
+	adkHits := strings.Count(src, "google.golang.org/adk") +
+		strings.Count(src, "llmagent") +
+		strings.Count(src, "workflowagent") +
+		strings.Count(src, "sequentialagent") +
+		strings.Count(src, "parallelagent") +
+		strings.Count(src, "loopagent") +
+		strings.Count(src, "functiontool") +
+		strings.Count(src, "adk.")
+	if adkHits > 10 {
+		adkHits = 10
+	}
+
+	return regexCount, concHits*60 + adkHits*80
 }
 
 func buildBatch1Request(
@@ -499,53 +572,118 @@ func decodePairVerdicts(pairs []duplicates.Pair, answers map[string]Answer) []Du
 	return out
 }
 
-func (c *Client) runDeepPass(ctx context.Context, repo string, rep *RepoReport) error {
-	hotspots := selectHotspotFiles(rep.Files, constants.DecisionsMaxHotspotFiles)
+func (c *Client) runDeepPass(
+	ctx context.Context,
+	repo string,
+	rep *RepoReport,
+	signals map[string]hotspotSignal,
+	includeTests bool,
+	maxQ int,
+) error {
+	if maxQ <= 0 {
+		maxQ = constants.DecisionsDefaultMaxQuestions
+	}
+	if maxQ > constants.DecisionsDefaultMaxQuestions {
+		maxQ = constants.DecisionsDefaultMaxQuestions
+	}
+	const questionsPerFunc = 3
+	maxFuncs := min(maxQ/questionsPerFunc, constants.DecisionsMaxDeepFunctions)
+	if maxFuncs <= 0 {
+		return nil
+	}
+
+	hotspots := selectHotspotFiles(rep.Files, signals, constants.DecisionsMaxHotspotFiles, includeTests)
 	if len(hotspots) == 0 {
 		return nil
 	}
-	var inputs []InputItem
+
 	var funcs []hotspotFunc
-	questions := make(map[string]Question)
+	sources := make(map[string]string, len(hotspots))
 	for _, fv := range hotspots {
 		src := readFileCapped(repo, fv.Path, constants.DecisionsMaxSourceBytes)
 		if src == "" {
 			continue
 		}
-		inputs = append(inputs, InputItem{
-			Type: "text",
-			Text: fmt.Sprintf("=== FILE: %s ===\n%s", fv.Path, src),
-		})
-		extracted := extractTopFunctions(repo, fv.Path, constants.DecisionsMinFnLines, constants.DecisionsMaxFnPerFile)
-		for _, fn := range extracted {
-			funcs = append(funcs, fn)
-			idx := len(funcs)
-			questions[fmt.Sprintf("fn_%d_action", idx)] = Question{
-				Type:         "choice",
-				Instructions: fmt.Sprintf("Choose the refactoring action for function %s in %s (lines %d-%d).", fn.name, fn.path, fn.startLine, fn.endLine),
-				Criteria: map[string]string{
-					"keep":           "Clean and necessary as written.",
-					"simplify":       "Overly complex; tighten or flatten control flow.",
-					"extract_shared": "Duplicates logic; extract shared helper.",
-					"inline":         "Thin forwarding wrapper; inline into callers.",
-					"delete":         "Unused, redundant, or replaceable.",
-				},
-			}
-			questions[fmt.Sprintf("fn_%d_score", idx)] = Question{
-				Type:         "score",
-				Instructions: fmt.Sprintf("Rate cleanup urgency for function %s in %s.", fn.name, fn.path),
-				Criteria: ScoreCriteria{
-					"Clean, leave untouched",
-					"Minor cleanup opportunity",
-					"Clear simplification or dedup target",
-					"Urgent delete/rewrite candidate",
-				},
-			}
+		extracted := extractTopFunctions(repo, fv.Path, constants.DecisionsMinFnLines, 0)
+		if len(extracted) == 0 {
+			continue
 		}
+		sources[fv.Path] = src
+		funcs = append(funcs, extracted...)
 	}
 	if len(funcs) == 0 {
 		return nil
 	}
+	if len(funcs) > maxFuncs {
+		sort.Slice(funcs, func(i, j int) bool {
+			if funcs[i].lines != funcs[j].lines {
+				return funcs[i].lines > funcs[j].lines
+			}
+			if funcs[i].path != funcs[j].path {
+				return funcs[i].path < funcs[j].path
+			}
+			return funcs[i].startLine < funcs[j].startLine
+		})
+		funcs = funcs[:maxFuncs]
+	}
+
+	usedFiles := make(map[string]bool, len(hotspots))
+	for _, fn := range funcs {
+		usedFiles[fn.path] = true
+	}
+	var inputs []InputItem
+	for _, fv := range hotspots {
+		if !usedFiles[fv.Path] {
+			continue
+		}
+		inputs = append(inputs, InputItem{
+			Type: "text",
+			Text: fmt.Sprintf("=== FILE: %s ===\n%s", fv.Path, sources[fv.Path]),
+		})
+	}
+
+	questions := make(map[string]Question, len(funcs)*questionsPerFunc)
+	for i, fn := range funcs {
+		idx := i + 1
+		questions[fmt.Sprintf("fn_%d_action", idx)] = Question{
+			Type:         "choice",
+			Instructions: fmt.Sprintf("Choose the refactoring action for function %s in %s (lines %d-%d).", fn.name, fn.path, fn.startLine, fn.endLine),
+			Criteria: map[string]string{
+				"keep_clean":           "Clean, minimal, and necessary as written.",
+				"delete_unneeded":      "Unused, dead, speculative, or redundant; delete outright.",
+				"simplify_trim":        "Overly complex or verbose; tighten, flatten, or trim bloat.",
+				"replace_regex_stdlib": "Brittle regex or manual parsing replaceable with stdlib or structured parser.",
+				"replace_with_adk":     "Hand-rolled orchestration or workflow replaceable with ADK native node or agent.",
+				"replace_with_llm":     "Fragile rule or heuristic logic better handled by a typed LLM or decision call.",
+				"inline_or_merge":      "Thin wrapper or duplicated helper; inline into callers or merge with owner.",
+			},
+		}
+		questions[fmt.Sprintf("fn_%d_bloat_reason", idx)] = Question{
+			Type:         "choice",
+			Instructions: fmt.Sprintf("Identify the primary bloat or defect reason for function %s in %s (lines %d-%d).", fn.name, fn.path, fn.startLine, fn.endLine),
+			Criteria: map[string]string{
+				"none":                         "No meaningful bloat or defect.",
+				"dead_or_unused":               "Dead code, unreachable path, or speculative unused branch.",
+				"regex_or_manual_parse":        "Complex regex or brittle hand-rolled parsing.",
+				"duplicate_logic":              "Duplicates logic already owned elsewhere.",
+				"over_abstraction":             "Thin forwarding wrapper or unnecessary indirection.",
+				"hand_rolled_orchestration":    "Manual orchestration, retry, or routing that ADK or a framework owns.",
+				"mixed_concerns":               "Oversized function mixing unrelated responsibilities.",
+				"verbose_error_or_boilerplate": "Repetitive boilerplate or overly verbose plumbing.",
+			},
+		}
+		questions[fmt.Sprintf("fn_%d_score", idx)] = Question{
+			Type:         "score",
+			Instructions: fmt.Sprintf("Rate cleanup urgency for function %s in %s.", fn.name, fn.path),
+			Criteria: ScoreCriteria{
+				"Clean, leave untouched",
+				"Minor cleanup opportunity",
+				"Clear simplification, replacement, or dedup target",
+				"Urgent delete/rewrite candidate",
+			},
+		}
+	}
+
 	rep.Batch2Questions = len(questions)
 	resp, hit, err := c.Ask(ctx, Request{Input: inputs, Questions: questions})
 	if err != nil {
@@ -556,11 +694,42 @@ func (c *Client) runDeepPass(ctx context.Context, repo string, rep *RepoReport) 
 	return nil
 }
 
-func selectHotspotFiles(files []FileVerdict, limit int) []FileVerdict {
-	if len(files) <= limit {
-		return files
+func selectHotspotFiles(files []FileVerdict, signals map[string]hotspotSignal, limit int, includeTests bool) []FileVerdict {
+	candidates := make([]FileVerdict, 0, len(files))
+	for _, fv := range files {
+		if !includeTests && isTestFile(fv.Path, fv.Kind) {
+			continue
+		}
+		candidates = append(candidates, fv)
 	}
-	return files[:limit]
+	sort.Slice(candidates, func(i, j int) bool {
+		si := fileHotspotRank(candidates[i], signals[candidates[i].Path])
+		sj := fileHotspotRank(candidates[j], signals[candidates[j].Path])
+		if si != sj {
+			return si > sj
+		}
+		return candidates[i].Path < candidates[j].Path
+	})
+	if limit > 0 && len(candidates) > limit {
+		return candidates[:limit]
+	}
+	return candidates
+}
+
+func fileHotspotRank(fv FileVerdict, sig hotspotSignal) int {
+	score := fv.LOC + sig.regexCount*120 + sig.concurrencyADK
+	score += int((fv.ShouldDelete + fv.DuplicatesOther) * 400)
+	switch fv.Fate {
+	case "delete":
+		score += 300
+	case "split":
+		score += 200
+	case "trim":
+		score += 150
+	case "fold":
+		score += 120
+	}
+	return score
 }
 
 func extractTopFunctions(repo, rel string, minLines, maxFuncs int) []hotspotFunc {
@@ -584,29 +753,64 @@ func extractTopFunctions(repo, rel string, minLines, maxFuncs int) []hotspotFunc
 		}
 		out = append(out, hotspotFunc{
 			path:      rel,
-			name:      fn.Name.Name,
+			name:      formatFuncName(fn),
 			startLine: start,
 			endLine:   end,
 			lines:     lines,
 		})
 	}
 	sort.Slice(out, func(i, j int) bool {
-		return out[i].lines > out[j].lines
+		if out[i].lines != out[j].lines {
+			return out[i].lines > out[j].lines
+		}
+		return out[i].startLine < out[j].startLine
 	})
-	if len(out) > maxFuncs {
+	if maxFuncs > 0 && len(out) > maxFuncs {
 		return out[:maxFuncs]
 	}
 	return out
+}
+
+func formatFuncName(fn *ast.FuncDecl) string {
+	if fn.Recv == nil || len(fn.Recv.List) == 0 {
+		return fn.Name.Name
+	}
+	recv := formatExprName(fn.Recv.List[0].Type)
+	if recv == "" {
+		return fn.Name.Name
+	}
+	return "(" + recv + ")." + fn.Name.Name
+}
+
+func formatExprName(expr ast.Expr) string {
+	switch e := expr.(type) {
+	case *ast.Ident:
+		return e.Name
+	case *ast.StarExpr:
+		if inner := formatExprName(e.X); inner != "" {
+			return "*" + inner
+		}
+	case *ast.IndexExpr:
+		return formatExprName(e.X)
+	case *ast.IndexListExpr:
+		return formatExprName(e.X)
+	}
+	return ""
 }
 
 func decodeFunctionVerdicts(funcs []hotspotFunc, answers map[string]Answer) []FunctionVerdict {
 	out := make([]FunctionVerdict, 0, len(funcs))
 	for i, fn := range funcs {
 		aAns := answers[fmt.Sprintf("fn_%d_action", i+1)]
+		rAns := answers[fmt.Sprintf("fn_%d_bloat_reason", i+1)]
 		sAns := answers[fmt.Sprintf("fn_%d_score", i+1)]
 		action := aAns.Choice
 		if action == "" {
-			action = "keep"
+			action = "keep_clean"
+		}
+		reason := rAns.Choice
+		if reason == "" {
+			reason = "none"
 		}
 		out = append(out, FunctionVerdict{
 			Path:       fn.path,
@@ -615,6 +819,7 @@ func decodeFunctionVerdicts(funcs []hotspotFunc, answers map[string]Answer) []Fu
 			EndLine:    fn.endLine,
 			Lines:      fn.lines,
 			Action:     action,
+			Reason:     reason,
 			Score:      sAns.ScoreValue(),
 			Confidence: aAns.Confidence,
 		})
