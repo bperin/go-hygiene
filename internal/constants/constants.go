@@ -49,6 +49,8 @@ const (
 	RuleFeatureImportsInfra = "feature_imports_infra"
 	RuleFatStruct           = "fat_struct"
 	RuleConcreteTypeSwitch  = "concrete_type_switch"
+	RuleCompiledRegex       = "compiled_regex"
+	RuleInlineBinaryFixture = "inline_binary_fixture"
 
 	KindProd = "prod"
 	KindTest = "test"
@@ -75,9 +77,35 @@ const (
 	EmbedExcerptLimit     = 2000
 	EmbedErrorSnippetLen  = 300
 
-	EnvTypeSafeAPIKey = "TYPESAFE_API_KEY"
-	EnvEmbedAPIKey    = "EMBED_API_KEY"
-	EnvOpenAIAPIKey   = "OPENAI_API_KEY"
+	DecisionsModel               = "gemini-decision-2"
+	DecisionsCacheDirName        = "go-hygiene-decisions-cache"
+	DecisionsTimeout             = 120 * time.Second
+	DecisionsDefaultMaxQuestions = 1000
+	DecisionsMaxPairs            = 120
+	DecisionsMaxHotspotFiles     = 18
+	DecisionsMaxSourceBytes      = 6000
+	DecisionsMaxRequestBytes     = 4 * 1024 * 1024
+	DecisionsMaxResponseBytes    = 8 * 1024 * 1024
+	DecisionsErrorSnippetLen     = 400
+	DecisionsDefaultLocation     = "global"
+	DecisionsVertexTokenURL      = "https://oauth2.googleapis.com/token"
+	DecisionsVertexScope         = "https://www.googleapis.com/auth/cloud-platform"
+	DecisionsGeminiEndpoint      = "https://generativelanguage.googleapis.com/v1beta/decisions"
+	DecisionsVertexGlobalHost    = "https://aiplatform.googleapis.com"
+	DecisionsBinaryByteThreshold = 4
+	DecisionsMinFnLines          = 8
+	DecisionsMaxFnPerFile        = 6
+	DecisionsJWTExpirySeconds    = 3600
+	DecisionsTokenSkewSeconds    = 60
+
+	EnvTypeSafeAPIKey      = "TYPESAFE_API_KEY"
+	EnvEmbedAPIKey         = "EMBED_API_KEY"
+	EnvOpenAIAPIKey        = "OPENAI_API_KEY"
+	EnvGeminiAPIKey        = "GEMINI_API_KEY"
+	EnvGoogleCloudProject  = "GOOGLE_CLOUD_PROJECT"
+	EnvGoogleCloudLocation = "GOOGLE_CLOUD_LOCATION"
+	EnvGoogleAppCreds      = "GOOGLE_APPLICATION_CREDENTIALS"
+	EnvGoogleAccessToken   = "GOOGLE_ACCESS_TOKEN"
 )
 
 // SkipDirs lists directory names ignored during repository traversal.

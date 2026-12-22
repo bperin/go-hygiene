@@ -13,8 +13,9 @@ cmd/go-hygiene
    ├── internal/archmap     ── internal/constants, internal/embed
    ├── internal/scan        ── internal/constants
    ├── internal/duplicates  ── internal/constants, internal/embed
+   ├── internal/decisions   ── internal/archmap, internal/cache, internal/constants, internal/duplicates, internal/scan
    ├── internal/jev         ── internal/cache, internal/constants, internal/duplicates, internal/scan
-   └── internal/report      ── internal/archmap, internal/duplicates, internal/jev, internal/scan
+   └── internal/report      ── internal/archmap, internal/decisions, internal/duplicates, internal/jev, internal/scan
 ```
 
 ## Package ownership
@@ -29,5 +30,6 @@ cmd/go-hygiene
 | `internal/archmap` | Package dependency inventory, intra-package symbol clusters (`split_candidate`), feature envy (`misplaced_file`, excluding adapter subpackage → direct parent refs), thin wrappers (`thin_wrapper`), identifier TF-IDF vectors, optional embedding centroid notes, and deterministic marker-wrapped Markdown output with `--check` drift detection. |
 | `internal/scan` | Repository walker and `go/ast` hygiene + warning-first SOLID rule evaluator (`prod`, `test`, `mock`). |
 | `internal/duplicates` | Normalized Go AST token-shingle duplicate finder preserving `CALL:` / `TYPE:` / `SEL:` symbols while anonymizing locals (`exact_clone`, `structural_overlap`), plus optional embedding similarity. |
+| `internal/decisions` | Primary pure-stdlib Gemini Decisions (`gemini-decision-2`) HTTP client (Vertex AI service-account JWT + Gemini API key + SHA-256 cache), whole-repo Batch 1/Batch 2 (`--deep`) cleanup audit, and duplicate pair triage. |
 | `internal/jev` | Optional TypeSafe System One (`/v1/systemone`) HTTP client, batching, SHA-256 temp cache, and truth-table verdicts. |
 | `internal/report` | Terminal text, Markdown map, and JSON output formatting. |

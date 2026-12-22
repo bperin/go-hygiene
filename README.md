@@ -42,8 +42,9 @@ Download archives for `darwin/{arm64,amd64}`, `linux/{amd64,arm64}`, and `window
 | Command | Network | Purpose |
 | --- | --- | --- |
 | `go-hygiene check [flags] [dir]` | None | Fast CI gate. Fails (exit `1`) on blocking production violations and exact AST clones. |
-| `go-hygiene duplicates [flags] [dir]` | Optional (`--jev`, `--embed-url`) | Finds cross-file AST clones (`exact_clone`) and structural overlaps (`structural_overlap`). |
-| `go-hygiene audit [flags] [dir]` | Optional (`--jev`, `--embed-url`) | Runs full hygiene scan + duplicate finder + optional Jev semantic triage and embedding similarity. |
+| `go-hygiene duplicates [flags] [dir]` | Optional (`--decisions`, `--jev`, `--embed-url`) | Finds cross-file AST clones (`exact_clone`) and structural overlaps (`structural_overlap`). |
+| `go-hygiene audit [flags] [dir]` | Optional (`--decisions`, `--jev`, `--embed-url`) | Runs full hygiene scan + duplicate finder + optional Gemini Decisions (`--decisions`) or Jev (`--jev`) triage and embedding similarity. |
+| `go-hygiene decide [flags] [dir]` | Gemini Decisions | Runs a whole-repo cleanup audit against `gemini-decision-2` (Batch 1: packages, files, overlapping pairs; `--deep` adds Batch 2 verbatim hotspot functions). |
 | `go-hygiene map [flags] [dir]` | Optional (`--embed-url`) | Emits deterministic architecture map Markdown (package table, Mermaid import graph when <= 40 edges, cohesion/envy/wrapper anomalies, TF-IDF terms). Use `--check <md>` to verify marker-wrapped output in CI (exit `1` on drift or missing markers). |
 | `go-hygiene version` | None | Prints version, commit, and build date. |
 
@@ -60,6 +61,11 @@ Download archives for `darwin/{arm64,amd64}`, `linux/{amd64,arm64}`, and `window
 - `--include-tests` — include `*_test.go` in duplicate scanning.
 - `--fail-test-sql` — fail `check` on raw SQL inside test files as well as production code.
 - `--fail-solid` — fail `check` on structural SOLID violations (`fat_interface`, `producer_interface`, `feature_imports_infra`, `fat_struct`). `concrete_type_switch` stays warning-only.
+- `--fail-regex` — fail `check` on `regexp.MustCompile` / `regexp.Compile` calls in production code.
+- `--decisions` — run primary Gemini Decisions (`gemini-decision-2`) semantic triage on `audit` and `duplicates`.
+- `--decision-model <model>` — override the Gemini Decisions model (default `gemini-decision-2`).
+- `--deep` — run Batch 2 verbatim-source function audit on top hotspot files in `decide`.
+- `--max-questions <n>` — maximum Batch 1 questions for `decide` (default `1000`).
 - `--json` — emit machine-readable JSON.
 - `--check <md>` — verify `<!-- go-hygiene:map:start -->` ... `<!-- go-hygiene:map:end -->` in `<md>` matches generated `map` output verbatim.
 - `--min-cluster-size 2` — minimum disconnected symbol cluster size for `split_candidate` anomalies in `map`.
@@ -89,6 +95,8 @@ Download archives for `darwin/{arm64,amd64}`, `linux/{amd64,arm64}`, and `window
 | `feature_imports_infra` (`D`) | Warning (`--fail-solid` to block) | Non-composition packages outside `cmd/`, `internal/api`, `internal/infra`, and `internal/config` importing `<module>/internal/infra` or `<module>/internal/infra/*` directly. Skipped when `go.mod` is unreadable. |
 | `fat_struct` (`S`) | Warning (`--fail-solid` to block) | Struct types with `> 12` fields. |
 | `concrete_type_switch` (`O`) | Warning (always advisory) | Type switches with `>= 4` concrete arms (pure `go/ast` node switches skipped). Remains warning-only even with `--fail-solid`. |
+| `compiled_regex` | Warning (`--fail-regex` to block) | `regexp.MustCompile` / `regexp.Compile` calls. |
+| `inline_binary_fixture` | Warning (always advisory) | `[]byte{...}` literals with `>= 4` integer/hex elements, `\x89PNG` strings, or inline PDF `xref`/`endobj`/`startxref` builders in `*_test.go` (suggests `testdata/` + `//go:embed`). |
 
 > **Note on `L` (Liskov Substitution Principle):** Static AST analysis cannot prove behavioral substitutability (preconditions, postconditions, invariants, or error semantics across implementations). `go-hygiene` therefore covers structural `S`, `I`, and `D` checks plus advisory `O` signals only; verify `L` with contract/interface tests and code review.
 

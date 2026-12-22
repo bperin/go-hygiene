@@ -24,8 +24,13 @@ type Options struct {
 	IncludeTests    bool
 	FailTestSQL     bool
 	FailSOLID       bool
+	FailRegex       bool
 	JSONOutput      bool
 	UseJev          bool
+	UseDecisions    bool
+	DecisionModel   string
+	Deep            bool
+	MaxQuestions    int
 	EnvFile         string
 	CheckPath       string
 	MinClusterSize  int
@@ -45,6 +50,8 @@ func Default() Options {
 		MinSimilarity:  constants.DefaultMinSimilarity,
 		MinClusterSize: constants.DefaultMinClusterSize,
 		EnvyRatio:      constants.DefaultEnvyRatio,
+		DecisionModel:  constants.DecisionsModel,
+		MaxQuestions:   constants.DecisionsDefaultMaxQuestions,
 	}
 }
 
@@ -61,6 +68,32 @@ func EmbedAPIKey(envFile string) string {
 		return val
 	}
 	return readEnvOrFile(envFile, constants.EnvOpenAIAPIKey)
+}
+
+// DecisionsAuth holds credential inputs resolved from environment or --env-file.
+// Secrets are never logged, printed, or persisted to disk.
+type DecisionsAuth struct {
+	Project         string
+	Location        string
+	CredentialsFile string
+	AccessToken     string
+	APIKey          string
+}
+
+// ResolveDecisionsAuth reads Vertex AI and Gemini Developer API credentials from
+// process environment variables, falling back to envFile when provided.
+func ResolveDecisionsAuth(envFile string) DecisionsAuth {
+	loc := readEnvOrFile(envFile, constants.EnvGoogleCloudLocation)
+	if loc == "" {
+		loc = constants.DecisionsDefaultLocation
+	}
+	return DecisionsAuth{
+		Project:         readEnvOrFile(envFile, constants.EnvGoogleCloudProject),
+		Location:        loc,
+		CredentialsFile: readEnvOrFile(envFile, constants.EnvGoogleAppCreds),
+		AccessToken:     readEnvOrFile(envFile, constants.EnvGoogleAccessToken),
+		APIKey:          readEnvOrFile(envFile, constants.EnvGeminiAPIKey),
+	}
 }
 
 func readEnvOrFile(envFile, key string) string {

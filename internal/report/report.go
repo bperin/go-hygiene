@@ -8,19 +8,22 @@ import (
 	"sort"
 
 	"github.com/bperin/go-hygiene/internal/archmap"
+	"github.com/bperin/go-hygiene/internal/decisions"
 	"github.com/bperin/go-hygiene/internal/duplicates"
 	"github.com/bperin/go-hygiene/internal/jev"
 	"github.com/bperin/go-hygiene/internal/scan"
 )
 
-// Bundle combines static hygiene, duplicate, architecture map, and optional Jev results.
+// Bundle combines static hygiene, duplicate, architecture map, Decisions, and optional Jev results.
 type Bundle struct {
-	Scan              *scan.Result           `json:"scan,omitempty"`
-	Blocking          []scan.Finding         `json:"blocking,omitempty"`
-	Duplicates        []duplicates.Pair      `json:"duplicates,omitempty"`
-	HygieneVerdicts   []jev.HygieneVerdict   `json:"hygiene_verdicts,omitempty"`
-	DuplicateVerdicts []jev.DuplicateVerdict `json:"duplicate_verdicts,omitempty"`
-	Map               *archmap.Report        `json:"map,omitempty"`
+	Scan               *scan.Result                 `json:"scan,omitempty"`
+	Blocking           []scan.Finding               `json:"blocking,omitempty"`
+	Duplicates         []duplicates.Pair            `json:"duplicates,omitempty"`
+	HygieneVerdicts    []jev.HygieneVerdict         `json:"hygiene_verdicts,omitempty"`
+	DuplicateVerdicts  []jev.DuplicateVerdict       `json:"duplicate_verdicts,omitempty"`
+	DecisionDuplicates []decisions.DuplicateVerdict `json:"decision_duplicates,omitempty"`
+	Decisions          *decisions.RepoReport        `json:"decisions,omitempty"`
+	Map                *archmap.Report              `json:"map,omitempty"`
 }
 
 // WriteJSON emits b as formatted JSON to w.
@@ -49,6 +52,12 @@ func WriteText(w io.Writer, b Bundle) {
 	}
 	if len(b.DuplicateVerdicts) > 0 {
 		writeDuplicateVerdicts(w, b.DuplicateVerdicts)
+	}
+	if len(b.DecisionDuplicates) > 0 {
+		writeDecisionDuplicates(w, b.DecisionDuplicates)
+	}
+	if b.Decisions != nil {
+		writeDecisionsReport(w, *b.Decisions)
 	}
 	if b.Map != nil {
 		fmt.Fprintln(w, archmap.RenderMarkdown(*b.Map))
@@ -97,5 +106,84 @@ func writeDuplicateVerdicts(w io.Writer, verdicts []jev.DuplicateVerdict) {
 	for _, v := range verdicts {
 		fmt.Fprintf(w, "  %-21s (conf %.2f, sim %.2f)  %s:%s  <->  %s:%s\n",
 			v.Choice, v.Confidence, v.Similarity, v.A.Path, v.A.Name, v.B.Path, v.B.Name)
+	}
+}
+
+func writeDecisionDuplicates(w io.Writer, verdicts []decisions.DuplicateVerdict) {
+	fmt.Fprintln(w, "\nDecisions duplicate verdicts:")
+	for _, v := range verdicts {
+		fmt.Fprintf(w, "  %-21s %-12s (conf %.2f, sim %.2f)  %s:%s  <->  %s:%s\n",
+			v.Verdict, v.Survivor, v.Confidence, v.Similarity, v.A.Path, v.A.Name, v.B.Path, v.B.Name)
+	}
+}
+
+func writeDecisionsReport(w io.Writer, rep decisions.RepoReport) {
+	fmt.Fprintf(w, "# Go Hygiene Decisions Report\n\n")
+	fmt.Fprintf(w, "- **Repo:** `%s`\n", rep.Repo)
+	fmt.Fprintf(w, "- **Model:** `%s` (`%s`)\n", rep.Model, rep.Backend)
+	fmt.Fprintf(w, "- **Questions:** %d batch1 / %d batch2 (cache hits: %d)\n", rep.Batch1Questions, rep.Batch2Questions, rep.CacheHits)
+	fmt.Fprintf(w, "- **Tokens:** %d input / %d output\n", rep.TotalInputTokens, rep.TotalOutputToks)
+
+	writeDecisionsPackages(w, rep.Packages)
+	writeDecisionsFiles(w, rep.Files)
+	writeDecisionsPairs(w, rep.Pairs)
+	writeDecisionsFunctions(w, rep.Functions)
+}
+
+func writeDecisionsPackages(w io.Writer, pkgs []decisions.PackageVerdict) {
+	var interesting []decisions.PackageVerdict
+	for _, p := range pkgs {
+		if p.Fate != "keep" {
+			interesting = append(interesting, p)
+		}
+	}
+	if len(interesting) == 0 {
+		return
+	}
+	fmt.Fprintf(w, "\n## Packages to Eliminate / Fold / Split (%d)\n\n", len(interesting))
+	fmt.Fprintln(w, "| Package | Fate | Files | Prod LOC | Conf |")
+	fmt.Fprintln(w, "| --- | --- | ---: | ---: | ---: |")
+	for _, p := range interesting {
+		fmt.Fprintf(w, "| `%s` | `%s` | %d | %d | %.2f |\n", p.Path, p.Fate, p.Files, p.ProdLOC, p.Confidence)
+	}
+}
+
+func writeDecisionsFiles(w io.Writer, files []decisions.FileVerdict) {
+	if len(files) == 0 {
+		return
+	}
+	limit := min(len(files), 25)
+	fmt.Fprintf(w, "\n## Top Files (%d of %d)\n\n", limit, len(files))
+	fmt.Fprintln(w, "| File | Fate | Bloat Cause | Delete | Dup | LOC |")
+	fmt.Fprintln(w, "| --- | --- | --- | ---: | ---: | ---: |")
+	for _, f := range files[:limit] {
+		fmt.Fprintf(w, "| `%s` | `%s` | `%s` | %.2f | %.2f | %d |\n", f.Path, f.Fate, f.BloatCause, f.ShouldDelete, f.DuplicatesOther, f.LOC)
+	}
+}
+
+func writeDecisionsPairs(w io.Writer, pairs []decisions.DuplicateVerdict) {
+	if len(pairs) == 0 {
+		return
+	}
+	limit := min(len(pairs), 25)
+	fmt.Fprintf(w, "\n## Duplicate Pairs (%d of %d)\n\n", limit, len(pairs))
+	fmt.Fprintln(w, "| Verdict | Survivor | Sim | A | B |")
+	fmt.Fprintln(w, "| --- | --- | ---: | --- | --- |")
+	for _, p := range pairs[:limit] {
+		fmt.Fprintf(w, "| `%s` | `%s` | %.2f | `%s:%s` | `%s:%s` |\n",
+			p.Verdict, p.Survivor, p.Similarity, p.A.Path, p.A.Name, p.B.Path, p.B.Name)
+	}
+}
+
+func writeDecisionsFunctions(w io.Writer, fns []decisions.FunctionVerdict) {
+	if len(fns) == 0 {
+		return
+	}
+	limit := min(len(fns), 30)
+	fmt.Fprintf(w, "\n## Hotspot Functions (`--deep`, %d of %d)\n\n", limit, len(fns))
+	fmt.Fprintln(w, "| File | Function | Lines | Action | Score |")
+	fmt.Fprintln(w, "| --- | --- | ---: | --- | ---: |")
+	for _, fn := range fns[:limit] {
+		fmt.Fprintf(w, "| `%s:%d` | `%s` | %d | `%s` | %.2f |\n", fn.Path, fn.StartLine, fn.Name, fn.Lines, fn.Action, fn.Score)
 	}
 }

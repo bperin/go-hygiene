@@ -11,6 +11,7 @@ import (
 
 	"github.com/bperin/go-hygiene/internal/archmap"
 	"github.com/bperin/go-hygiene/internal/config"
+	"github.com/bperin/go-hygiene/internal/decisions"
 	"github.com/bperin/go-hygiene/internal/duplicates"
 	"github.com/bperin/go-hygiene/internal/embed"
 	"github.com/bperin/go-hygiene/internal/jev"
@@ -52,6 +53,8 @@ func run(args []string) int {
 		return runAudit(opts)
 	case "map":
 		return runMap(opts)
+	case "decide":
+		return runDecide(opts)
 	default:
 		fmt.Fprintf(os.Stderr, "unknown command %q\n", cmd)
 		printUsage()
@@ -91,9 +94,14 @@ func parseFlags(cmd string, args []string) (config.Options, error) {
 	fs.BoolVar(&opts.IncludeTests, "include-tests", opts.IncludeTests, "include *_test.go in duplicate scan")
 	fs.BoolVar(&opts.FailTestSQL, "fail-test-sql", opts.FailTestSQL, "fail check on raw SQL in test files")
 	fs.BoolVar(&opts.FailSOLID, "fail-solid", opts.FailSOLID, "fail check on structural SOLID violations (concrete_type_switch remains warning)")
+	fs.BoolVar(&opts.FailRegex, "fail-regex", opts.FailRegex, "fail check on regexp.MustCompile/Compile calls in production code")
 	fs.BoolVar(&opts.JSONOutput, "json", opts.JSONOutput, "emit JSON output")
+	fs.BoolVar(&opts.UseDecisions, "decisions", opts.UseDecisions, "run primary Gemini Decisions semantic triage")
+	fs.StringVar(&opts.DecisionModel, "decision-model", opts.DecisionModel, "Gemini Decisions model name")
+	fs.BoolVar(&opts.Deep, "deep", opts.Deep, "run Batch 2 verbatim-source function audit on hotspot files (decide)")
+	fs.IntVar(&opts.MaxQuestions, "max-questions", opts.MaxQuestions, "maximum Batch 1 questions for decide")
 	fs.BoolVar(&opts.UseJev, "jev", opts.UseJev, "run optional TypeSafe Jev semantic triage")
-	fs.StringVar(&opts.EnvFile, "env-file", opts.EnvFile, "optional .env file for TYPESAFE_API_KEY / EMBED_API_KEY")
+	fs.StringVar(&opts.EnvFile, "env-file", opts.EnvFile, "optional .env file for GEMINI_API_KEY / TYPESAFE_API_KEY / EMBED_API_KEY")
 	fs.StringVar(&opts.CheckPath, "check", opts.CheckPath, "markdown file to verify against generated map markers")
 	fs.IntVar(&opts.MinClusterSize, "min-cluster-size", opts.MinClusterSize, "minimum symbol cluster size for split_candidate anomalies")
 	fs.Float64Var(&opts.EnvyRatio, "envy-ratio", opts.EnvyRatio, "cross-package reference ratio threshold for misplaced_file anomalies")
@@ -135,7 +143,7 @@ func runCheck(opts config.Options) int {
 		return 2
 	}
 	clones := duplicates.ExactClones(pairs)
-	blocking := res.BlockingFindings(opts.FailTestSQL, opts.FailSOLID)
+	blocking := res.BlockingFindingsWithFlags(opts.FailTestSQL, opts.FailSOLID, opts.FailRegex)
 	emit(opts.JSONOutput, report.Bundle{
 		Scan:       &res,
 		Blocking:   blocking,
@@ -162,6 +170,15 @@ func runDuplicates(opts config.Options) int {
 	if err := attachDupEmbeddings(opts, pairs); err != nil {
 		fmt.Fprintf(os.Stderr, "embeddings failed: %v\n", err)
 		return 2
+	}
+	if opts.UseDecisions && len(pairs) > 0 {
+		client := newDecisionsClient(opts)
+		verdicts, derr := client.TriageDuplicates(context.Background(), opts.TargetDir, pairs)
+		if derr != nil {
+			fmt.Fprintf(os.Stderr, "decisions triage failed: %v\n", derr)
+			return 2
+		}
+		bundle.DecisionDuplicates = verdicts
 	}
 	if opts.UseJev && len(pairs) > 0 {
 		client := jev.NewClient(jev.Options{APIKey: config.TypeSafeAPIKey(opts.EnvFile)})
@@ -203,6 +220,15 @@ func runAudit(opts config.Options) int {
 	if err := attachDupEmbeddings(opts, pairs); err != nil {
 		fmt.Fprintf(os.Stderr, "embeddings failed: %v\n", err)
 		return 2
+	}
+	if opts.UseDecisions && len(pairs) > 0 {
+		client := newDecisionsClient(opts)
+		dv, derr := client.TriageDuplicates(context.Background(), opts.TargetDir, pairs)
+		if derr != nil {
+			fmt.Fprintf(os.Stderr, "decisions duplicate triage failed: %v\n", derr)
+			return 2
+		}
+		bundle.DecisionDuplicates = dv
 	}
 	if opts.UseJev {
 		client := jev.NewClient(jev.Options{APIKey: config.TypeSafeAPIKey(opts.EnvFile)})
@@ -269,6 +295,36 @@ func checkMapFile(opts config.Options, rep archmap.Report) int {
 	return 0
 }
 
+func runDecide(opts config.Options) int {
+	client := newDecisionsClient(opts)
+	rep, err := client.AuditRepo(context.Background(), opts.TargetDir, decisions.AuditOptions{
+		SkipDirs:     opts.SkipDirs,
+		MaxQuestions: opts.MaxQuestions,
+		Deep:         opts.Deep,
+		MinDupLines:  opts.MinDupLines,
+		MinSim:       opts.MinSimilarity,
+		IncludeTests: opts.IncludeTests,
+	})
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "decide failed: %v\n", err)
+		return 2
+	}
+	emit(opts.JSONOutput, report.Bundle{Decisions: &rep})
+	return 0
+}
+
+func newDecisionsClient(opts config.Options) *decisions.Client {
+	auth := config.ResolveDecisionsAuth(opts.EnvFile)
+	return decisions.NewClient(decisions.Options{
+		Model:           opts.DecisionModel,
+		Project:         auth.Project,
+		Location:        auth.Location,
+		CredentialsFile: auth.CredentialsFile,
+		AccessToken:     auth.AccessToken,
+		APIKey:          auth.APIKey,
+	})
+}
+
 func newEmbedClient(opts config.Options) (*embed.Client, error) {
 	if strings.TrimSpace(opts.EmbedURL) == "" {
 		return nil, nil
@@ -302,5 +358,5 @@ func emit(asJSON bool, b report.Bundle) {
 }
 
 func printUsage() {
-	fmt.Fprintln(os.Stderr, "usage: go-hygiene <check|duplicates|audit|map|version> [flags] [dir]")
+	fmt.Fprintln(os.Stderr, "usage: go-hygiene <check|duplicates|audit|map|decide|version> [flags] [dir]")
 }

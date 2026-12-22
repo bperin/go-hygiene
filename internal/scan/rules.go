@@ -53,6 +53,12 @@ func evaluateFile(ctx fileContext) []Finding {
 		if f, ok := checkConcreteTypeSwitch(ctx, n, astAlias); ok {
 			findings = append(findings, f)
 		}
+		if f, ok := checkCompiledRegex(ctx, n); ok {
+			findings = append(findings, f)
+		}
+		if f, ok := checkInlineBinaryFixture(ctx, n); ok {
+			findings = append(findings, f)
+		}
 		return true
 	})
 	return findings
@@ -421,4 +427,101 @@ func checkSwallowedError(ctx fileContext, n ast.Node, swallowed map[string]bool)
 		Line:    ctx.fset.Position(assign.Pos()).Line,
 		Message: "discarded error from ." + sel.Sel.Name + "()",
 	}, true
+}
+
+func checkCompiledRegex(ctx fileContext, n ast.Node) (Finding, bool) {
+	call, ok := n.(*ast.CallExpr)
+	if !ok {
+		return Finding{}, false
+	}
+	sel, ok := call.Fun.(*ast.SelectorExpr)
+	if !ok {
+		return Finding{}, false
+	}
+	id, ok := sel.X.(*ast.Ident)
+	if !ok || id.Name != "regexp" {
+		return Finding{}, false
+	}
+	if sel.Sel.Name != "MustCompile" && sel.Sel.Name != "Compile" {
+		return Finding{}, false
+	}
+	return Finding{
+		Rule:    constants.RuleCompiledRegex,
+		Kind:    ctx.kind,
+		Path:    ctx.rel,
+		Line:    ctx.fset.Position(call.Pos()).Line,
+		Message: "regexp." + sel.Sel.Name + "() call (warning-only; pass --fail-regex to block)",
+	}, true
+}
+
+func checkInlineBinaryFixture(ctx fileContext, n ast.Node) (Finding, bool) {
+	if ctx.kind != constants.KindTest {
+		return Finding{}, false
+	}
+	if comp, ok := n.(*ast.CompositeLit); ok {
+		if isByteSliceType(comp.Type) && countIntLiterals(comp.Elts) >= constants.DecisionsBinaryByteThreshold {
+			return Finding{
+				Rule:    constants.RuleInlineBinaryFixture,
+				Kind:    ctx.kind,
+				Path:    ctx.rel,
+				Line:    ctx.fset.Position(comp.Pos()).Line,
+				Message: "inline []byte binary fixture in test; move to testdata/ and load with //go:embed",
+			}, true
+		}
+		return Finding{}, false
+	}
+	lit, ok := n.(*ast.BasicLit)
+	if !ok || lit.Kind != token.STRING {
+		return Finding{}, false
+	}
+	if !isInlineBinaryString(lit.Value) {
+		return Finding{}, false
+	}
+	return Finding{
+		Rule:    constants.RuleInlineBinaryFixture,
+		Kind:    ctx.kind,
+		Path:    ctx.rel,
+		Line:    ctx.fset.Position(lit.Pos()).Line,
+		Message: "inline binary/PDF fixture string in test; move to testdata/ and load with //go:embed",
+	}, true
+}
+
+func isByteSliceType(expr ast.Expr) bool {
+	arr, ok := expr.(*ast.ArrayType)
+	if !ok || arr.Len != nil {
+		return false
+	}
+	id, ok := arr.Elt.(*ast.Ident)
+	return ok && id.Name == "byte"
+}
+
+func countIntLiterals(elts []ast.Expr) int {
+	n := 0
+	for _, e := range elts {
+		if lit, ok := e.(*ast.BasicLit); ok && lit.Kind == token.INT {
+			n++
+		}
+	}
+	return n
+}
+
+func isInlineBinaryString(raw string) bool {
+	if strings.Contains(raw, `\x89PNG`) {
+		return true
+	}
+	val, err := strconv.Unquote(raw)
+	if err != nil {
+		return false
+	}
+	if strings.HasPrefix(val, "\x89PNG") {
+		return true
+	}
+	return containsPDFMarker(val)
+}
+
+func containsPDFMarker(s string) bool {
+	if strings.Contains(s, "startxref") || strings.Contains(s, "endobj") {
+		return true
+	}
+	return strings.Contains(s, "xref\n") || strings.Contains(s, "xref ") || strings.TrimSpace(s) == "xref"
 }

@@ -105,19 +105,28 @@ func Scan(repo string, opts Options) (Result, error) {
 // When failSOLID is true, structural SOLID rules (excluding concrete_type_switch)
 // are promoted to blocking for production files.
 func (r Result) BlockingFindings(failTestSQL, failSOLID bool) []Finding {
+	return r.BlockingFindingsWithFlags(failTestSQL, failSOLID, false)
+}
+
+// BlockingFindingsWithFlags returns violations that fail `go-hygiene check`,
+// additionally promoting compiled_regex in production code when failRegex is true.
+func (r Result) BlockingFindingsWithFlags(failTestSQL, failSOLID, failRegex bool) []Finding {
 	blocking := constants.BlockingRules()
 	solidBlocking := constants.SOLIDBlockingRules()
 	var out []Finding
 	for _, f := range r.Findings {
-		if isBlockingFinding(f, blocking, solidBlocking, failTestSQL, failSOLID) {
+		if isBlockingFinding(f, blocking, solidBlocking, failTestSQL, failSOLID, failRegex) {
 			out = append(out, f)
 		}
 	}
 	return out
 }
 
-func isBlockingFinding(f Finding, blocking, solidBlocking map[string]bool, failTestSQL, failSOLID bool) bool {
+func isBlockingFinding(f Finding, blocking, solidBlocking map[string]bool, failTestSQL, failSOLID, failRegex bool) bool {
 	if failSOLID && solidBlocking[f.Rule] && f.Kind == constants.KindProd {
+		return true
+	}
+	if failRegex && f.Rule == constants.RuleCompiledRegex && f.Kind == constants.KindProd {
 		return true
 	}
 	if !blocking[f.Rule] {
