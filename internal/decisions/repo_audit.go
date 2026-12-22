@@ -8,6 +8,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -69,6 +70,7 @@ type FunctionVerdict struct {
 	StartLine  int     `json:"start_line"`
 	EndLine    int     `json:"end_line"`
 	Lines      int     `json:"lines"`
+	Callers    int     `json:"callers"`
 	Action     string  `json:"action"`
 	Reason     string  `json:"reason,omitempty"`
 	Score      float64 `json:"score"`
@@ -109,11 +111,13 @@ type hotspotSignal struct {
 }
 
 type hotspotFunc struct {
-	path      string
-	name      string
-	startLine int
-	endLine   int
-	lines     int
+	path        string
+	name        string
+	bareName    string
+	startLine   int
+	endLine     int
+	lines       int
+	callerCount int
 }
 
 // AuditRepo builds a compact AST snapshot of repo, runs Batch 1 (packages, files,
@@ -179,7 +183,7 @@ func (c *Client) AuditRepo(ctx context.Context, repo string, opts AuditOptions) 
 				concurrencyADK: f.concurrencyADK,
 			}
 		}
-		if err := c.runDeepPass(ctx, absRepo, &rep, signals, opts.IncludeTests, maxQ); err != nil {
+		if err := c.runDeepPass(ctx, absRepo, &rep, signals, opts.IncludeTests, opts.SkipDirs, maxQ); err != nil {
 			return rep, err
 		}
 	}
@@ -578,6 +582,7 @@ func (c *Client) runDeepPass(
 	rep *RepoReport,
 	signals map[string]hotspotSignal,
 	includeTests bool,
+	skipDirs []string,
 	maxQ int,
 ) error {
 	if maxQ <= 0 {
@@ -627,6 +632,12 @@ func (c *Client) runDeepPass(
 		funcs = funcs[:maxFuncs]
 	}
 
+	identCounts := countASTIdentifiers(repo, skipDirs, includeTests)
+	for i := range funcs {
+		raw := identCounts[funcs[i].bareName]
+		funcs[i].callerCount = max(0, raw-1)
+	}
+
 	usedFiles := make(map[string]bool, len(hotspots))
 	for _, fn := range funcs {
 		usedFiles[fn.path] = true
@@ -647,7 +658,7 @@ func (c *Client) runDeepPass(
 		idx := i + 1
 		questions[fmt.Sprintf("fn_%d_action", idx)] = Question{
 			Type:         "choice",
-			Instructions: fmt.Sprintf("Choose the refactoring action for function %s in %s (lines %d-%d).", fn.name, fn.path, fn.startLine, fn.endLine),
+			Instructions: fmt.Sprintf("Choose the refactoring action for function %s in %s (lines %d-%d, callers=%d).", fn.name, fn.path, fn.startLine, fn.endLine, fn.callerCount),
 			Criteria: map[string]string{
 				"keep_clean":           "Clean, minimal, and necessary as written.",
 				"delete_unneeded":      "Unused, dead, speculative, or redundant; delete outright.",
@@ -660,7 +671,7 @@ func (c *Client) runDeepPass(
 		}
 		questions[fmt.Sprintf("fn_%d_bloat_reason", idx)] = Question{
 			Type:         "choice",
-			Instructions: fmt.Sprintf("Identify the primary bloat or defect reason for function %s in %s (lines %d-%d).", fn.name, fn.path, fn.startLine, fn.endLine),
+			Instructions: fmt.Sprintf("Identify the primary bloat or defect reason for function %s in %s (lines %d-%d, callers=%d).", fn.name, fn.path, fn.startLine, fn.endLine, fn.callerCount),
 			Criteria: map[string]string{
 				"none":                         "No meaningful bloat or defect.",
 				"dead_or_unused":               "Dead code, unreachable path, or speculative unused branch.",
@@ -674,7 +685,7 @@ func (c *Client) runDeepPass(
 		}
 		questions[fmt.Sprintf("fn_%d_score", idx)] = Question{
 			Type:         "score",
-			Instructions: fmt.Sprintf("Rate cleanup urgency for function %s in %s.", fn.name, fn.path),
+			Instructions: fmt.Sprintf("Rate cleanup urgency for function %s in %s (lines %d-%d, callers=%d).", fn.name, fn.path, fn.startLine, fn.endLine, fn.callerCount),
 			Criteria: ScoreCriteria{
 				"Clean, leave untouched",
 				"Minor cleanup opportunity",
@@ -692,6 +703,59 @@ func (c *Client) runDeepPass(
 	recordUsage(rep, resp.Usage, hit)
 	rep.Functions = decodeFunctionVerdicts(funcs, resp.Answers)
 	return nil
+}
+
+func countASTIdentifiers(repo string, skipDirs []string, includeTests bool) map[string]int {
+	skipper := constants.NewDirSkipper(skipDirs)
+	skipSuffixes := constants.SkipSuffixes()
+	counts := make(map[string]int)
+	fset := token.NewFileSet()
+
+	_ = filepath.WalkDir(repo, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if d.IsDir() {
+			rel, rerr := filepath.Rel(repo, path)
+			if rerr == nil && path != repo && skipper.Skip(filepath.ToSlash(rel), d.Name()) {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		name := d.Name()
+		if !strings.HasSuffix(name, ".go") {
+			return nil
+		}
+		if !includeTests && strings.HasSuffix(name, "_test.go") {
+			return nil
+		}
+		for _, sfx := range skipSuffixes {
+			if strings.HasSuffix(name, sfx) {
+				return nil
+			}
+		}
+		rel, rerr := filepath.Rel(repo, path)
+		if rerr == nil {
+			slashRel := filepath.ToSlash(rel)
+			if !includeTests && hasPathSegment(slashRel, "integrationtest") {
+				return nil
+			}
+		}
+
+		file, parseErr := parser.ParseFile(fset, path, nil, 0)
+		if parseErr != nil {
+			return nil
+		}
+
+		ast.Inspect(file, func(n ast.Node) bool {
+			if ident, ok := n.(*ast.Ident); ok {
+				counts[ident.Name]++
+			}
+			return true
+		})
+		return nil
+	})
+	return counts
 }
 
 func selectHotspotFiles(files []FileVerdict, signals map[string]hotspotSignal, limit int, includeTests bool) []FileVerdict {
@@ -754,6 +818,7 @@ func extractTopFunctions(repo, rel string, minLines, maxFuncs int) []hotspotFunc
 		out = append(out, hotspotFunc{
 			path:      rel,
 			name:      formatFuncName(fn),
+			bareName:  fn.Name.Name,
 			startLine: start,
 			endLine:   end,
 			lines:     lines,
@@ -818,6 +883,7 @@ func decodeFunctionVerdicts(funcs []hotspotFunc, answers map[string]Answer) []Fu
 			StartLine:  fn.startLine,
 			EndLine:    fn.endLine,
 			Lines:      fn.lines,
+			Callers:    fn.callerCount,
 			Action:     action,
 			Reason:     reason,
 			Score:      sAns.ScoreValue(),
@@ -894,4 +960,13 @@ func readLines(repo, rel string, start, end, limit int) string {
 		}
 	}
 	return b.String()
+}
+
+func hasPathSegment(rel, target string) bool {
+	for _, seg := range strings.Split(filepath.ToSlash(rel), "/") {
+		if seg == target {
+			return true
+		}
+	}
+	return false
 }

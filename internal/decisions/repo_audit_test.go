@@ -245,6 +245,116 @@ func TestAuditRepoDeepEvaluatesAllFunctionsAndQuestions(t *testing.T) {
 	}
 }
 
+func TestCallerCountAndBatch2QuestionInjection(t *testing.T) {
+	repo := t.TempDir()
+	writeFile(t, repo, "go.mod", "module example.com/caller_demo\n\ngo 1.24\n")
+
+	writeFile(t, repo, "callee.go", `package caller_demo
+
+import "regexp"
+
+var re = regexp.MustCompile("x+")
+
+func TargetHelper(a int) int {
+	a += 1
+	a += 2
+	a += 3
+	a += 4
+	a += 5
+	a += 6
+	return a
+}
+`)
+
+	writeFile(t, repo, "caller.go", `package caller_demo
+
+func Runner() int {
+	x := TargetHelper(1)
+	y := TargetHelper(2)
+	z := TargetHelper(3)
+	return x + y + z
+}
+`)
+
+	counts := countASTIdentifiers(repo, nil, false)
+	// TargetHelper is declared once in callee.go and called 3 times in caller.go => raw count 4
+	if counts["TargetHelper"] != 4 {
+		t.Errorf("counts[TargetHelper] = %d, want 4 (1 decl + 3 calls)", counts["TargetHelper"])
+	}
+
+	var reqs []Request
+	var mu sync.Mutex
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req Request
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		mu.Lock()
+		reqs = append(reqs, req)
+		mu.Unlock()
+
+		answers := make(map[string]any)
+		for qid, q := range req.Questions {
+			switch q.Type {
+			case "choice":
+				choice := "keep_clean"
+				if strings.HasSuffix(qid, "_bloat_reason") {
+					choice = "none"
+				} else if strings.HasSuffix(qid, "_action") {
+					choice = "keep_clean"
+				} else if strings.HasSuffix(qid, "_fate") {
+					choice = "keep"
+				} else if strings.HasSuffix(qid, "_bloat") {
+					choice = "clean"
+				}
+				answers[qid] = map[string]any{"type": "choice", "choice": choice, "confidence": 0.9}
+			case "noul":
+				answers[qid] = map[string]any{"type": "noul", "noul": 0.1, "confidence": 0.9}
+			case "score":
+				answers[qid] = map[string]any{"type": "score", "score": 1.0, "confidence": 0.9}
+			}
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"answers": answers, "usage": map[string]any{"total_input_tokens": 10}})
+	}))
+	defer srv.Close()
+
+	client := NewClient(Options{
+		APIKey:   "test-key",
+		Endpoint: srv.URL,
+		CacheDir: t.TempDir(),
+	})
+	rep, err := client.AuditRepo(context.Background(), repo, AuditOptions{Deep: true})
+	if err != nil {
+		t.Fatalf("AuditRepo: %v", err)
+	}
+
+	if len(reqs) < 2 {
+		t.Fatalf("expected at least 2 batch requests, got %d", len(reqs))
+	}
+	b2 := reqs[1]
+	foundCallerInPrompt := false
+	for _, q := range b2.Questions {
+		if strings.Contains(q.Instructions, "callers=3") {
+			foundCallerInPrompt = true
+			break
+		}
+	}
+	if !foundCallerInPrompt {
+		t.Errorf("expected Batch 2 questions to include 'callers=3' for TargetHelper")
+	}
+
+	foundFn := false
+	for _, fn := range rep.Functions {
+		if fn.Name == "TargetHelper" {
+			foundFn = true
+			if fn.Callers != 3 {
+				t.Errorf("TargetHelper.Callers = %d, want 3", fn.Callers)
+			}
+		}
+	}
+	if !foundFn {
+		t.Errorf("TargetHelper not found in rep.Functions")
+	}
+}
+
 func writeFile(t *testing.T, dir, rel, content string) {
 	t.Helper()
 	full := filepath.Join(dir, filepath.FromSlash(rel))

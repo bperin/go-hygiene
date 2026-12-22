@@ -11,6 +11,7 @@ import (
 
 	"github.com/bperin/go-hygiene/internal/archmap"
 	"github.com/bperin/go-hygiene/internal/config"
+	"github.com/bperin/go-hygiene/internal/deadcode"
 	"github.com/bperin/go-hygiene/internal/decisions"
 	"github.com/bperin/go-hygiene/internal/duplicates"
 	"github.com/bperin/go-hygiene/internal/embed"
@@ -55,6 +56,8 @@ func run(args []string) int {
 		return runMap(opts)
 	case "decide":
 		return runDecide(opts)
+	case "deadcode":
+		return runDeadcode(opts)
 	default:
 		fmt.Fprintf(os.Stderr, "unknown command %q\n", cmd)
 		printUsage()
@@ -82,12 +85,17 @@ func parseFlags(cmd string, args []string) (config.Options, error) {
 	var skipDirs stringSliceFlag
 	var allowRawSQL stringSliceFlag
 	var allowConstFiles stringSliceFlag
+	var entryPackages stringSliceFlag
+	var allowPrefixes stringSliceFlag
 	fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
 	fs.StringVar(&opts.ConfigDir, "config-dir", opts.ConfigDir, "directory allowed to read env vars")
 	fs.StringVar(&opts.ConstantsDir, "constants-dir", opts.ConstantsDir, "directory allowed to hold shared constants")
 	fs.Var(&skipDirs, "skip-dir", "directory name or repo-relative path to skip (repeatable or comma-separated)")
 	fs.Var(&allowRawSQL, "allow-raw-sql", "repo-relative file path allowed to contain raw SQL/DDL (repeatable or comma-separated)")
 	fs.Var(&allowConstFiles, "allow-const-file", "repo-relative file path allowed to hold constants (repeatable or comma-separated)")
+	fs.Var(&entryPackages, "entry", "entry package pattern for deadcode reachability (repeatable or comma-separated)")
+	fs.Var(&allowPrefixes, "allow-prefix", "path prefix allowed to contain unreachable functions in deadcode (repeatable or comma-separated)")
+	fs.BoolVar(&opts.Fail, "fail", opts.Fail, "fail deadcode command if unreachable functions remain")
 	fs.IntVar(&opts.MaxLOC, "max-loc", opts.MaxLOC, "max LOC before oversized_file warning")
 	fs.IntVar(&opts.MinDupLines, "min-dup-lines", opts.MinDupLines, "minimum function lines for duplicate scan")
 	fs.Float64Var(&opts.MinSimilarity, "min-similarity", opts.MinSimilarity, "minimum Jaccard similarity for overlaps")
@@ -113,6 +121,8 @@ func parseFlags(cmd string, args []string) (config.Options, error) {
 	opts.SkipDirs = skipDirs
 	opts.AllowRawSQL = allowRawSQL
 	opts.AllowConstFiles = allowConstFiles
+	opts.EntryPackages = entryPackages
+	opts.AllowPrefixes = allowPrefixes
 	if fs.NArg() > 0 {
 		opts.TargetDir = fs.Arg(0)
 	}
@@ -357,6 +367,23 @@ func emit(asJSON bool, b report.Bundle) {
 	report.WriteText(os.Stdout, b)
 }
 
+func runDeadcode(opts config.Options) int {
+	res, err := deadcode.Run(context.Background(), deadcode.Options{
+		TargetDir:     opts.TargetDir,
+		EntryPackages: opts.EntryPackages,
+		AllowPrefixes: opts.AllowPrefixes,
+	})
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "deadcode failed: %v\n", err)
+		return 2
+	}
+	emit(opts.JSONOutput, report.Bundle{Deadcode: &res})
+	if opts.Fail && len(res.Unreachable) > 0 {
+		return 1
+	}
+	return 0
+}
+
 func printUsage() {
-	fmt.Fprintln(os.Stderr, "usage: go-hygiene <check|duplicates|audit|map|decide|version> [flags] [dir]")
+	fmt.Fprintln(os.Stderr, "usage: go-hygiene <check|duplicates|audit|map|decide|deadcode|version> [flags] [dir]")
 }

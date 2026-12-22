@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"io"
 	"sort"
+	"strings"
 
 	"github.com/bperin/go-hygiene/internal/archmap"
+	"github.com/bperin/go-hygiene/internal/deadcode"
 	"github.com/bperin/go-hygiene/internal/decisions"
 	"github.com/bperin/go-hygiene/internal/duplicates"
 	"github.com/bperin/go-hygiene/internal/jev"
@@ -24,6 +26,7 @@ type Bundle struct {
 	DecisionDuplicates []decisions.DuplicateVerdict `json:"decision_duplicates,omitempty"`
 	Decisions          *decisions.RepoReport        `json:"decisions,omitempty"`
 	Map                *archmap.Report              `json:"map,omitempty"`
+	Deadcode           *deadcode.Result             `json:"deadcode,omitempty"`
 }
 
 // WriteJSON emits b as formatted JSON to w.
@@ -61,6 +64,9 @@ func WriteText(w io.Writer, b Bundle) {
 	}
 	if b.Map != nil {
 		fmt.Fprintln(w, archmap.RenderMarkdown(*b.Map))
+	}
+	if b.Deadcode != nil {
+		writeDeadcodeReport(w, *b.Deadcode)
 	}
 }
 
@@ -181,13 +187,40 @@ func writeDecisionsFunctions(w io.Writer, fns []decisions.FunctionVerdict) {
 	}
 	limit := min(len(fns), 30)
 	fmt.Fprintf(w, "\n## Hotspot Functions (`--deep`, %d of %d)\n\n", limit, len(fns))
-	fmt.Fprintln(w, "| File | Function | Lines | Action | Reason | Score |")
-	fmt.Fprintln(w, "| --- | --- | ---: | --- | --- | ---: |")
+	fmt.Fprintln(w, "| File | Function | Lines | Callers | Action | Reason | Score |")
+	fmt.Fprintln(w, "| --- | --- | ---: | ---: | --- | --- | ---: |")
 	for _, fn := range fns[:limit] {
 		reason := fn.Reason
 		if reason == "" {
 			reason = "none"
 		}
-		fmt.Fprintf(w, "| `%s:%d` | `%s` | %d | `%s` | `%s` | %.2f |\n", fn.Path, fn.StartLine, fn.Name, fn.Lines, fn.Action, reason, fn.Score)
+		fmt.Fprintf(w, "| `%s:%d` | `%s` | %d | %d | `%s` | `%s` | %.2f |\n", fn.Path, fn.StartLine, fn.Name, fn.Lines, fn.Callers, fn.Action, reason, fn.Score)
+	}
+}
+
+func writeDeadcodeReport(w io.Writer, res deadcode.Result) {
+	fmt.Fprintf(w, "# Go Hygiene Deadcode Reachability Report\n\n")
+	if res.Repo != "" {
+		fmt.Fprintf(w, "- **Repo:** `%s`\n", res.Repo)
+	}
+	if len(res.Entry) > 0 {
+		fmt.Fprintf(w, "- **Entry:** `%s`\n", strings.Join(res.Entry, ", "))
+	}
+	if res.TotalUnreachable == 0 {
+		fmt.Fprintln(w, "- **Status:** Clean (0 unreachable functions)")
+		if res.FilteredOut > 0 {
+			fmt.Fprintf(w, "- **Filtered by allow-prefix:** %d\n", res.FilteredOut)
+		}
+		return
+	}
+	fmt.Fprintf(w, "- **Unreachable functions:** %d (across %d packages)\n", res.TotalUnreachable, len(res.Packages))
+	if res.FilteredOut > 0 {
+		fmt.Fprintf(w, "- **Filtered by allow-prefix:** %d\n", res.FilteredOut)
+	}
+	for _, pkg := range res.Packages {
+		fmt.Fprintf(w, "\n### %s (%d)\n", pkg.Package, len(pkg.Funcs))
+		for _, fn := range pkg.Funcs {
+			fmt.Fprintf(w, "  %-40s %s\n", fmt.Sprintf("%s:%d:%d", fn.Path, fn.Line, fn.Col), fn.Name)
+		}
 	}
 }

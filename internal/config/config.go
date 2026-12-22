@@ -37,6 +37,9 @@ type Options struct {
 	EnvyRatio       float64
 	EmbedURL        string
 	EmbedModel      string
+	EntryPackages   []string
+	AllowPrefixes   []string
+	Fail            bool
 }
 
 // Default returns baseline command options derived from package constants.

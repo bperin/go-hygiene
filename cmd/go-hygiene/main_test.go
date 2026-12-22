@@ -205,3 +205,31 @@ func Run(v any) int {
 		t.Fatalf("run(check --fail-solid concrete_type_switch advisory) = %d, want 0", code)
 	}
 }
+
+func TestParseFlagsDeadcode(t *testing.T) {
+	opts, err := parseFlags("deadcode", []string{
+		"--entry", "./cmd/go-hygiene,./cmd/other",
+		"--entry", "./cmd/third",
+		"--allow-prefix", "internal/consumer,pkg/api",
+		"--allow-prefix", "internal/jev",
+		"--fail",
+		"./myrepo",
+	})
+	if err != nil {
+		t.Fatalf("parseFlags: %v", err)
+	}
+	wantEntry := []string{"./cmd/go-hygiene", "./cmd/other", "./cmd/third"}
+	if !reflect.DeepEqual(opts.EntryPackages, wantEntry) {
+		t.Errorf("EntryPackages = %v, want %v", opts.EntryPackages, wantEntry)
+	}
+	wantAllow := []string{"internal/consumer", "pkg/api", "internal/jev"}
+	if !reflect.DeepEqual(opts.AllowPrefixes, wantAllow) {
+		t.Errorf("AllowPrefixes = %v, want %v", opts.AllowPrefixes, wantAllow)
+	}
+	if !opts.Fail {
+		t.Errorf("Fail = false, want true")
+	}
+	if opts.TargetDir != "./myrepo" {
+		t.Errorf("TargetDir = %q, want ./myrepo", opts.TargetDir)
+	}
+}
