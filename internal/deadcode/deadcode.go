@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/bperin/go-hygiene/internal/config"
 	"github.com/bperin/go-hygiene/internal/constants"
 )
 
@@ -77,7 +78,7 @@ func Run(ctx context.Context, opts Options) (Result, error) {
 	}
 
 	cmd.Dir = absRepo
-	cmd.Env = os.Environ()
+	cmd.Env = config.Environ()
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
@@ -125,99 +126,122 @@ func normalizeEntry(repo, entry string) string {
 	if strings.HasSuffix(entry, "...") {
 		return entry
 	}
-	dirPath := filepath.Join(repo, filepath.FromSlash(entry))
+	if !dirNeedsWildcard(filepath.Join(repo, filepath.FromSlash(entry))) {
+		return entry
+	}
+	if strings.HasSuffix(entry, "/") {
+		return entry + "..."
+	}
+	return entry + "/..."
+}
+
+func dirNeedsWildcard(dirPath string) bool {
 	fi, err := os.Stat(dirPath)
-	if err == nil && fi.IsDir() {
-		entries, rerr := os.ReadDir(dirPath)
-		if rerr == nil {
-			hasGo := false
-			for _, e := range entries {
-				if !e.IsDir() && strings.HasSuffix(e.Name(), ".go") {
-					hasGo = true
-					break
-				}
-			}
-			if !hasGo {
-				if strings.HasSuffix(entry, "/") {
-					return entry + "..."
-				}
-				return entry + "/..."
-			}
+	if err != nil || !fi.IsDir() {
+		return false
+	}
+	entries, err := os.ReadDir(dirPath)
+	if err != nil {
+		return false
+	}
+	for _, e := range entries {
+		if !e.IsDir() && strings.HasSuffix(e.Name(), ".go") {
+			return false
 		}
 	}
-	return entry
+	return true
 }
 
 // ParseOutput parses raw line-oriented output from the deadcode tool,
 // filters out paths matching allowPrefixes, and groups unreachable functions.
 func ParseOutput(raw, repoDir string, allowPrefixes []string) Result {
-	var cleanPrefixes []string
-	for _, p := range allowPrefixes {
-		if cp := constants.NormalizeRelPath(p); cp != "" {
-			cleanPrefixes = append(cleanPrefixes, cp)
-		}
-	}
-
-	lines := strings.Split(raw, "\n")
+	cleanPrefixes := normalizeAllowPrefixes(allowPrefixes)
 	var unreachable []UnreachableFunc
 	filteredOut := 0
 
-	for _, line := range lines {
-		line = strings.TrimSpace(line)
-		if line == "" {
+	for _, line := range strings.Split(raw, "\n") {
+		fn, ok := parseUnreachableLine(strings.TrimSpace(line), repoDir)
+		if !ok {
 			continue
 		}
-		const marker = "unreachable func:"
-		idx := strings.Index(line, marker)
-		if idx < 0 {
-			continue
-		}
-
-		posPart := strings.TrimSpace(line[:idx])
-		posPart = strings.TrimSuffix(posPart, ":")
-		namePart := strings.TrimSpace(line[idx+len(marker):])
-
-		path, lineNum, colNum := parsePos(posPart)
-		if path == "" {
-			continue
-		}
-
-		// Normalize path relative to repoDir
-		if filepath.IsAbs(path) && repoDir != "" {
-			if rel, err := filepath.Rel(repoDir, path); err == nil {
-				path = rel
-			}
-		}
-		slashPath := filepath.ToSlash(path)
-		pkgPath := filepath.ToSlash(filepath.Dir(slashPath))
-		if pkgPath == "." {
-			pkgPath = filepath.Base(slashPath)
-		}
-
-		if isAllowlisted(slashPath, pkgPath, cleanPrefixes) {
+		if isAllowlisted(fn.Path, fn.Package, cleanPrefixes) {
 			filteredOut++
 			continue
 		}
-
-		unreachable = append(unreachable, UnreachableFunc{
-			Path:    slashPath,
-			Line:    lineNum,
-			Col:     colNum,
-			Name:    namePart,
-			Package: pkgPath,
-		})
+		unreachable = append(unreachable, fn)
 	}
 
 	sort.Slice(unreachable, func(i, j int) bool {
-		if unreachable[i].Path != unreachable[j].Path {
-			return unreachable[i].Path < unreachable[j].Path
-		}
-		if unreachable[i].Line != unreachable[j].Line {
-			return unreachable[i].Line < unreachable[j].Line
-		}
-		return unreachable[i].Name < unreachable[j].Name
+		return lessUnreachable(unreachable[i], unreachable[j])
 	})
+	return Result{
+		Repo:             repoDir,
+		AllowPrefixes:    cleanPrefixes,
+		Unreachable:      unreachable,
+		FilteredOut:      filteredOut,
+		TotalUnreachable: len(unreachable),
+		Packages:         groupUnreachable(unreachable),
+	}
+}
 
+func normalizeAllowPrefixes(allowPrefixes []string) []string {
+	var clean []string
+	for _, p := range allowPrefixes {
+		if cp := constants.NormalizeRelPath(p); cp != "" {
+			clean = append(clean, cp)
+		}
+	}
+	return clean
+}
+
+func parseUnreachableLine(line, repoDir string) (UnreachableFunc, bool) {
+	const marker = "unreachable func:"
+	idx := strings.Index(line, marker)
+	if idx < 0 {
+		return UnreachableFunc{}, false
+	}
+	posPart := strings.TrimSuffix(strings.TrimSpace(line[:idx]), ":")
+	namePart := strings.TrimSpace(line[idx+len(marker):])
+	path, lineNum, colNum := parsePos(posPart)
+	if path == "" {
+		return UnreachableFunc{}, false
+	}
+	slashPath := filepath.ToSlash(repoRelativePath(path, repoDir))
+	pkgPath := filepath.ToSlash(filepath.Dir(slashPath))
+	if pkgPath == "." {
+		pkgPath = filepath.Base(slashPath)
+	}
+	return UnreachableFunc{
+		Path:    slashPath,
+		Line:    lineNum,
+		Col:     colNum,
+		Name:    namePart,
+		Package: pkgPath,
+	}, true
+}
+
+func repoRelativePath(path, repoDir string) string {
+	if !filepath.IsAbs(path) || repoDir == "" {
+		return path
+	}
+	rel, err := filepath.Rel(repoDir, path)
+	if err != nil {
+		return path
+	}
+	return rel
+}
+
+func lessUnreachable(a, b UnreachableFunc) bool {
+	if a.Path != b.Path {
+		return a.Path < b.Path
+	}
+	if a.Line != b.Line {
+		return a.Line < b.Line
+	}
+	return a.Name < b.Name
+}
+
+func groupUnreachable(unreachable []UnreachableFunc) []PackageGroup {
 	pkgMap := make(map[string][]UnreachableFunc)
 	for _, fn := range unreachable {
 		pkgMap[fn.Package] = append(pkgMap[fn.Package], fn)
@@ -236,15 +260,7 @@ func ParseOutput(raw, repoDir string, allowPrefixes []string) Result {
 			Funcs:   pkgMap[p],
 		})
 	}
-
-	return Result{
-		Repo:             repoDir,
-		AllowPrefixes:    cleanPrefixes,
-		Unreachable:      unreachable,
-		FilteredOut:      filteredOut,
-		TotalUnreachable: len(unreachable),
-		Packages:         groups,
-	}
+	return groups
 }
 
 func parsePos(posPart string) (path string, line, col int) {

@@ -58,6 +58,11 @@ func Default() Options {
 	}
 }
 
+// Environ returns the current process environment for child commands.
+func Environ() []string {
+	return os.Environ()
+}
+
 // TypeSafeAPIKey returns TYPESAFE_API_KEY from the process environment, falling
 // back to envFile when provided. The key is never logged or persisted.
 func TypeSafeAPIKey(envFile string) string {

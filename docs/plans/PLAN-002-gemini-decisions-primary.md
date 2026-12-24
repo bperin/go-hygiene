@@ -1,6 +1,6 @@
 # PLAN-002 — Gemini Decisions (`gemini-decision-2`) Primary Semantic Path & Missing AST Rules
 
-- **Status:** Approved by Brian (2026-12-21) — ready for single-agent implementation
+- **Status:** Completed 2026-12-24 — released as `v0.6.0`
 - **Repository:** `/Users/brian/code/go-hygiene` (branch `main`, base `6047e55` / `v0.5.0`)
 - **Version:** 1
 - **Constraint:** Keep `go-hygiene` **zero third-party dependencies** (pure Go stdlib only, `go.mod` unchanged with 0 `require`s). Keep `internal/jev` and `--jev` intact as an alternate backend; make Gemini Decisions (`--decisions` and `go-hygiene decide`) the **primary** semantic path.
@@ -48,3 +48,9 @@ And live smoke test against `/Users/brian/code/strataproof/strata-backend` via t
 cd /Users/brian/code/strataproof/strata-backend
 "${CLOUD_WORKSPACES_ROOT}/clean-cloud-projects.sh" sdk strataproof -- /Users/brian/code/go-hygiene/go-hygiene decide --deep --json . > /tmp/go-hygiene-decisions.json
 ```
+
+## Receipt (2026-12-24)
+
+- `make check` (`vet`, `golangci-lint`, `go test -race`, self-check) exit 0; `go build ./...` exit 0.
+- Live Gemini Decisions run on `/Users/brian/code/trust`: `decide --deep --json` exit 0, `gemini-decision-2` via `gemini_api`, 237 Batch 1 + 417 Batch 2 questions, 168,354 input tokens.
+- Fixed the two self-check blockers (env access moved to `internal/config`; `hasPathSegment` deduplicated into `scan.HasPathSegment`) and the lint findings before release.

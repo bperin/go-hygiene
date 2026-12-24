@@ -296,13 +296,14 @@ func Runner() int {
 			switch q.Type {
 			case "choice":
 				choice := "keep_clean"
-				if strings.HasSuffix(qid, "_bloat_reason") {
+				switch {
+				case strings.HasSuffix(qid, "_bloat_reason"):
 					choice = "none"
-				} else if strings.HasSuffix(qid, "_action") {
+				case strings.HasSuffix(qid, "_action"):
 					choice = "keep_clean"
-				} else if strings.HasSuffix(qid, "_fate") {
+				case strings.HasSuffix(qid, "_fate"):
 					choice = "keep"
-				} else if strings.HasSuffix(qid, "_bloat") {
+				case strings.HasSuffix(qid, "_bloat"):
 					choice = "clean"
 				}
 				answers[qid] = map[string]any{"type": "choice", "choice": choice, "confidence": 0.9}

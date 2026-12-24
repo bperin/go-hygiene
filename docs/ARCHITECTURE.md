@@ -1,6 +1,6 @@
 # Architecture
 
-`go-hygiene` is a zero-dependency Go CLI built exclusively with the standard library.
+`go-hygiene` is a pure-Go CLI built exclusively with the standard library; semantic triage is opt-in through the Gemini Decisions or TypeSafe Jev HTTP APIs.
 
 ## Dependency direction
 

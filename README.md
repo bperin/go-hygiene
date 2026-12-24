@@ -5,12 +5,13 @@
 [![Go Report Card](https://goreportcard.com/badge/github.com/bperin/go-hygiene)](https://goreportcard.com/report/github.com/bperin/go-hygiene)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-Zero-dependency Go AST hygiene and duplicate-logic gate with optional [TypeSafe Jev](https://docs.typesafe.ai) semantic triage.
+Go AST hygiene and duplicate-logic gate with optional Gemini Decisions semantic triage and [TypeSafe Jev](https://docs.typesafe.ai) compatibility.
 
-- **Pure Go stdlib** — zero third-party dependencies, zero Python, single static binary.
+- **Pure Go stdlib** — the analyzer and CLI use only the standard library, need no Python, and ship as a single static binary; semantic triage is opt-in and calls an external model API.
 - **No baseline ratchet files** — enforces clean Go architectural invariants directly.
 - **AST-accurate** — uses `go/parser` and `go/ast`, not brittle regexes (no `r.URL.Query()` false positives, distinguishes typed enums from magic constants, distinguishes domain `Set*(ctx, ...)` methods from DI wiring setters).
-- **Optional Jev triage** — stays 100% offline by default; pass `--jev` when you want bounded, cached semantic triage via TypeSafe System One (`/v1/systemone`).
+- **Optional Gemini Decisions triage** — stays offline by default; pass `--decisions` or run `decide` with `GEMINI_API_KEY` (or Vertex AI credentials) for bounded, cached typed-question triage.
+- **Optional Jev triage** — pass `--jev` when you want bounded, cached typed semantic triage via TypeSafe System One (`/v1/systemone`).
 
 ## Install
 
@@ -73,7 +74,7 @@ Download archives for `darwin/{arm64,amd64}`, `linux/{amd64,arm64}`, and `window
 - `--embed-url <url>` — optional OpenAI-compatible `/v1/embeddings` base URL for LLM-agnostic similarity / centroid notes on `map`, `duplicates`, and `audit`. Zero network calls when unset.
 - `--embed-model <model>` — optional model name passed to `--embed-url` (omitted when empty).
 - `--jev` — run optional TypeSafe Jev semantic triage (requires `TYPESAFE_API_KEY` or `--env-file`).
-- `--env-file <path>` — read `TYPESAFE_API_KEY` / `EMBED_API_KEY` / `OPENAI_API_KEY` from a `.env` file if unset in the environment. Never printed or cached.
+- `--env-file <path>` — read `GEMINI_API_KEY` / `GOOGLE_CLOUD_PROJECT` / `GOOGLE_CLOUD_LOCATION` / `GOOGLE_APPLICATION_CREDENTIALS` / `GOOGLE_ACCESS_TOKEN` / `TYPESAFE_API_KEY` / `EMBED_API_KEY` / `OPENAI_API_KEY` from a `.env` file if unset in the environment. Never printed or cached.
 
 ## AST Rules
 
@@ -125,6 +126,17 @@ Any OpenAI-compatible `/v1/embeddings` server (local Ollama/vLLM/llama.cpp or ho
 - name: Go hygiene gate
   run: go tool go-hygiene check .
 ```
+
+## Gemini Decisions Semantic Triage
+
+```sh
+GEMINI_API_KEY=... go-hygiene decide --deep .
+```
+
+- `decide` builds a compact AST snapshot and asks `gemini-decision-2` generic typed questions about packages, files, overlapping pairs, and (with `--deep`) hotspot functions; pass `--decision-model` to select another Decisions model.
+- Auth uses Vertex AI when `GOOGLE_CLOUD_PROJECT` plus `GOOGLE_APPLICATION_CREDENTIALS` or `GOOGLE_ACCESS_TOKEN` are set, otherwise the Gemini Developer API with `GEMINI_API_KEY`; `--env-file` can supply either.
+- Responses are SHA-256 cached in the OS temp directory (`go-hygiene-decisions-cache`). No Decisions network calls occur unless `--decisions` or `decide` is used.
+- Never prints, logs, or caches `GEMINI_API_KEY` or other credentials.
 
 ## Optional Jev Semantic Triage
 

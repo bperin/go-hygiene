@@ -127,10 +127,7 @@ func (c *Client) AuditRepo(ctx context.Context, repo string, opts AuditOptions) 
 	if err != nil {
 		return RepoReport{}, err
 	}
-	maxQ := opts.MaxQuestions
-	if maxQ <= 0 {
-		maxQ = constants.DecisionsDefaultMaxQuestions
-	}
+	maxQ := defaultMaxQuestions(opts.MaxQuestions)
 	scanRes, err := scan.Scan(absRepo, scan.Options{SkipDirs: opts.SkipDirs})
 	if err != nil {
 		return RepoReport{}, err
@@ -148,9 +145,7 @@ func (c *Client) AuditRepo(ctx context.Context, repo string, opts AuditOptions) 
 	if err != nil {
 		return RepoReport{}, err
 	}
-	if len(pairs) > constants.DecisionsMaxPairs {
-		pairs = pairs[:constants.DecisionsMaxPairs]
-	}
+	pairs = capPairs(pairs, constants.DecisionsMaxPairs)
 
 	files := rankFileSnapshots(absRepo, scanRes, pairs, opts.IncludeTests)
 	pkgs := archRep.Packages
@@ -176,18 +171,36 @@ func (c *Client) AuditRepo(ctx context.Context, repo string, opts AuditOptions) 
 	rep.Pairs = decodePairVerdicts(pairSlice, resp.Answers)
 
 	if opts.Deep {
-		signals := make(map[string]hotspotSignal, len(files))
-		for _, f := range files {
-			signals[f.path] = hotspotSignal{
-				regexCount:     f.regexCount,
-				concurrencyADK: f.concurrencyADK,
-			}
-		}
-		if err := c.runDeepPass(ctx, absRepo, &rep, signals, opts.IncludeTests, opts.SkipDirs, maxQ); err != nil {
+		if err := c.runDeepAudit(ctx, absRepo, &rep, files, opts, maxQ); err != nil {
 			return rep, err
 		}
 	}
 	return rep, nil
+}
+
+func defaultMaxQuestions(maxQ int) int {
+	if maxQ <= 0 {
+		return constants.DecisionsDefaultMaxQuestions
+	}
+	return maxQ
+}
+
+func capPairs(pairs []duplicates.Pair, maxPairs int) []duplicates.Pair {
+	if len(pairs) > maxPairs {
+		return pairs[:maxPairs]
+	}
+	return pairs
+}
+
+func (c *Client) runDeepAudit(ctx context.Context, repo string, rep *RepoReport, files []fileSnapshot, opts AuditOptions, maxQ int) error {
+	signals := make(map[string]hotspotSignal, len(files))
+	for _, f := range files {
+		signals[f.path] = hotspotSignal{
+			regexCount:     f.regexCount,
+			concurrencyADK: f.concurrencyADK,
+		}
+	}
+	return c.runDeepPass(ctx, repo, rep, signals, opts.IncludeTests, opts.SkipDirs, maxQ)
 }
 
 // TriageDuplicates classifies candidate duplicate function pairs using Gemini Decisions.
@@ -585,23 +598,43 @@ func (c *Client) runDeepPass(
 	skipDirs []string,
 	maxQ int,
 ) error {
-	if maxQ <= 0 {
-		maxQ = constants.DecisionsDefaultMaxQuestions
-	}
-	if maxQ > constants.DecisionsDefaultMaxQuestions {
-		maxQ = constants.DecisionsDefaultMaxQuestions
-	}
 	const questionsPerFunc = 3
-	maxFuncs := min(maxQ/questionsPerFunc, constants.DecisionsMaxDeepFunctions)
+	maxFuncs := min(clampDeepMaxQuestions(maxQ)/questionsPerFunc, constants.DecisionsMaxDeepFunctions)
 	if maxFuncs <= 0 {
 		return nil
 	}
-
 	hotspots := selectHotspotFiles(rep.Files, signals, constants.DecisionsMaxHotspotFiles, includeTests)
 	if len(hotspots) == 0 {
 		return nil
 	}
+	funcs, sources := collectDeepFunctions(repo, hotspots, maxFuncs)
+	if len(funcs) == 0 {
+		return nil
+	}
+	assignCallerCounts(repo, funcs, skipDirs, includeTests)
+	inputs := buildDeepInputs(hotspots, sources, funcs)
+	questions := buildDeepQuestions(funcs)
+	rep.Batch2Questions = len(questions)
+	resp, hit, err := c.Ask(ctx, Request{Input: inputs, Questions: questions})
+	if err != nil {
+		return err
+	}
+	recordUsage(rep, resp.Usage, hit)
+	rep.Functions = decodeFunctionVerdicts(funcs, resp.Answers)
+	return nil
+}
 
+func clampDeepMaxQuestions(maxQ int) int {
+	if maxQ <= 0 {
+		return constants.DecisionsDefaultMaxQuestions
+	}
+	if maxQ > constants.DecisionsDefaultMaxQuestions {
+		return constants.DecisionsDefaultMaxQuestions
+	}
+	return maxQ
+}
+
+func collectDeepFunctions(repo string, hotspots []FileVerdict, maxFuncs int) ([]hotspotFunc, map[string]string) {
 	var funcs []hotspotFunc
 	sources := make(map[string]string, len(hotspots))
 	for _, fv := range hotspots {
@@ -616,9 +649,6 @@ func (c *Client) runDeepPass(
 		sources[fv.Path] = src
 		funcs = append(funcs, extracted...)
 	}
-	if len(funcs) == 0 {
-		return nil
-	}
 	if len(funcs) > maxFuncs {
 		sort.Slice(funcs, func(i, j int) bool {
 			if funcs[i].lines != funcs[j].lines {
@@ -631,13 +661,18 @@ func (c *Client) runDeepPass(
 		})
 		funcs = funcs[:maxFuncs]
 	}
+	return funcs, sources
+}
 
+func assignCallerCounts(repo string, funcs []hotspotFunc, skipDirs []string, includeTests bool) {
 	identCounts := countASTIdentifiers(repo, skipDirs, includeTests)
 	for i := range funcs {
 		raw := identCounts[funcs[i].bareName]
 		funcs[i].callerCount = max(0, raw-1)
 	}
+}
 
+func buildDeepInputs(hotspots []FileVerdict, sources map[string]string, funcs []hotspotFunc) []InputItem {
 	usedFiles := make(map[string]bool, len(hotspots))
 	for _, fn := range funcs {
 		usedFiles[fn.path] = true
@@ -652,7 +687,11 @@ func (c *Client) runDeepPass(
 			Text: fmt.Sprintf("=== FILE: %s ===\n%s", fv.Path, sources[fv.Path]),
 		})
 	}
+	return inputs
+}
 
+func buildDeepQuestions(funcs []hotspotFunc) map[string]Question {
+	const questionsPerFunc = 3
 	questions := make(map[string]Question, len(funcs)*questionsPerFunc)
 	for i, fn := range funcs {
 		idx := i + 1
@@ -694,68 +733,79 @@ func (c *Client) runDeepPass(
 			},
 		}
 	}
-
-	rep.Batch2Questions = len(questions)
-	resp, hit, err := c.Ask(ctx, Request{Input: inputs, Questions: questions})
-	if err != nil {
-		return err
-	}
-	recordUsage(rep, resp.Usage, hit)
-	rep.Functions = decodeFunctionVerdicts(funcs, resp.Answers)
-	return nil
+	return questions
 }
 
 func countASTIdentifiers(repo string, skipDirs []string, includeTests bool) map[string]int {
-	skipper := constants.NewDirSkipper(skipDirs)
-	skipSuffixes := constants.SkipSuffixes()
-	counts := make(map[string]int)
-	fset := token.NewFileSet()
+	w := identWalker{
+		repo:         repo,
+		skipper:      constants.NewDirSkipper(skipDirs),
+		skipSuffixes: constants.SkipSuffixes(),
+		includeTests: includeTests,
+		fset:         token.NewFileSet(),
+		counts:       make(map[string]int),
+	}
+	_ = filepath.WalkDir(repo, w.visit)
+	return w.counts
+}
 
-	_ = filepath.WalkDir(repo, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return nil
-		}
-		if d.IsDir() {
-			rel, rerr := filepath.Rel(repo, path)
-			if rerr == nil && path != repo && skipper.Skip(filepath.ToSlash(rel), d.Name()) {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		name := d.Name()
-		if !strings.HasSuffix(name, ".go") {
-			return nil
-		}
-		if !includeTests && strings.HasSuffix(name, "_test.go") {
-			return nil
-		}
-		for _, sfx := range skipSuffixes {
-			if strings.HasSuffix(name, sfx) {
-				return nil
-			}
-		}
-		rel, rerr := filepath.Rel(repo, path)
-		if rerr == nil {
-			slashRel := filepath.ToSlash(rel)
-			if !includeTests && hasPathSegment(slashRel, "integrationtest") {
-				return nil
-			}
-		}
+type identWalker struct {
+	repo         string
+	skipper      constants.DirSkipper
+	skipSuffixes []string
+	includeTests bool
+	fset         *token.FileSet
+	counts       map[string]int
+}
 
-		file, parseErr := parser.ParseFile(fset, path, nil, 0)
-		if parseErr != nil {
-			return nil
-		}
-
-		ast.Inspect(file, func(n ast.Node) bool {
-			if ident, ok := n.(*ast.Ident); ok {
-				counts[ident.Name]++
-			}
-			return true
-		})
+func (w *identWalker) visit(path string, d fs.DirEntry, err error) error {
+	if err != nil {
 		return nil
+	}
+	if d.IsDir() {
+		if w.skipDir(path, d.Name()) {
+			return filepath.SkipDir
+		}
+		return nil
+	}
+	if !w.includeFile(path, d.Name()) {
+		return nil
+	}
+	file, parseErr := parser.ParseFile(w.fset, path, nil, 0)
+	if parseErr != nil {
+		return nil
+	}
+	ast.Inspect(file, func(n ast.Node) bool {
+		if ident, ok := n.(*ast.Ident); ok {
+			w.counts[ident.Name]++
+		}
+		return true
 	})
-	return counts
+	return nil
+}
+
+func (w *identWalker) skipDir(path, name string) bool {
+	rel, err := filepath.Rel(w.repo, path)
+	return err == nil && path != w.repo && w.skipper.Skip(filepath.ToSlash(rel), name)
+}
+
+func (w *identWalker) includeFile(path, name string) bool {
+	if !strings.HasSuffix(name, ".go") {
+		return false
+	}
+	if !w.includeTests && strings.HasSuffix(name, "_test.go") {
+		return false
+	}
+	for _, sfx := range w.skipSuffixes {
+		if strings.HasSuffix(name, sfx) {
+			return false
+		}
+	}
+	if w.includeTests {
+		return true
+	}
+	rel, err := filepath.Rel(w.repo, path)
+	return err != nil || !scan.HasPathSegment(filepath.ToSlash(rel), "integrationtest")
 }
 
 func selectHotspotFiles(files []FileVerdict, signals map[string]hotspotSignal, limit int, includeTests bool) []FileVerdict {
@@ -960,13 +1010,4 @@ func readLines(repo, rel string, start, end, limit int) string {
 		}
 	}
 	return b.String()
-}
-
-func hasPathSegment(rel, target string) bool {
-	for _, seg := range strings.Split(filepath.ToSlash(rel), "/") {
-		if seg == target {
-			return true
-		}
-	}
-	return false
 }

@@ -41,12 +41,7 @@ func WriteText(w io.Writer, b Bundle) {
 	if b.Scan != nil {
 		writeScan(w, *b.Scan)
 	}
-	if len(b.Blocking) > 0 {
-		fmt.Fprintf(w, "\nBlocking violations (%d):\n", len(b.Blocking))
-		for _, f := range b.Blocking {
-			fmt.Fprintf(w, "  %-20s %-4s %s:%d  %s\n", f.Rule, f.Kind, f.Path, f.Line, f.Message)
-		}
-	}
+	writeBlocking(w, b.Blocking)
 	if len(b.Duplicates) > 0 {
 		writeDuplicates(w, b.Duplicates)
 	}
@@ -67,6 +62,16 @@ func WriteText(w io.Writer, b Bundle) {
 	}
 	if b.Deadcode != nil {
 		writeDeadcodeReport(w, *b.Deadcode)
+	}
+}
+
+func writeBlocking(w io.Writer, findings []scan.Finding) {
+	if len(findings) == 0 {
+		return
+	}
+	fmt.Fprintf(w, "\nBlocking violations (%d):\n", len(findings))
+	for _, f := range findings {
+		fmt.Fprintf(w, "  %-20s %-4s %s:%d  %s\n", f.Rule, f.Kind, f.Path, f.Line, f.Message)
 	}
 }
 
